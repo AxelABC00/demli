@@ -308,7 +308,7 @@ export class Tray {
   }
 
   project(x, y, z) { const v = new T.Vector3(x, y, z).project(this.cam); return [(v.x + 1) / 2 * this.w, (1 - v.y) / 2 * this.h]; }
-  anchor(id) { const g = this.glasses.get(id); if (!g || g.gone) return null; const p = g.G.position; return { tag: this.project(p.x, 0.2, p.z + 4.7), top: this.project(p.x, RIM + 0.4, p.z), shown: g.born }; }
+  anchor(id) { const g = this.glasses.get(id); if (!g || g.gone) return null; const p = g.G.position; return { tag: this.project(p.x, 0.2, p.z + 4.7), top: this.project(p.x, RIM + 0.4, p.z), side: this.project(p.x + 2.7, RIM, p.z)[0], foot: this.project(p.x, 0.3, p.z + 1.9)[1], shown: g.born }; }
   pick(px, py) {
     let best = null; for (const g of this.glasses.values()) { if (g.gone) continue; const p = g.G.position, [x0, y0] = this.project(p.x, RIM, p.z), [x1, y1] = this.project(p.x, 0, p.z + 3.6), [xe] = this.project(p.x + 3.9, 0, p.z), w = Math.abs(xe - x1); if (Math.abs(px - (x0 + x1) / 2) < w && py > y0 - w * 0.35 && py < y1 + 4 && (!best || p.z > best.G.position.z)) best = g; }
     return best?.id ?? null;

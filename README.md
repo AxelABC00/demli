@@ -32,10 +32,20 @@ The app is not notarized by Apple, so the first launch is blocked. Open **System
 git clone https://github.com/AxelABC00/demli && cd demli && mac/build.sh && open build/Demli.app
 ```
 
+### Inside Claude Code
+
+The same glasses can sit in a pane beside your chat, without the app:
+
+```bash
+claude plugin install demli --marketplace AxelABC00/demli
+```
+
+Then type `/demli` in a session. The pane shows stills of the glasses in Claude Desktop and in terminals that can show pictures (Kitty, Ghostty, iTerm2), and only the text elsewhere. It also works on Linux.
+
 ## Using it
 
-- Carry the tray by its metal. Pull the handle at the lower right, or pinch, to resize it.
-- The minus button folds the tray to the one glass that needs you most. Click the glass, or press ⌥⌘D, to open it again.
+- Carry the tray by its metal. Pull its edge, or pinch, to resize it.
+- Point at the tray and a button appears at its upper right. It folds the tray to the one glass that needs you most. Click the glass, or press ⌥⌘D, to open it again.
 - Right-click the tray, or use the cup in the menu bar, for the rest: above other windows or on the desktop like a widget, copper, brass or silver, spoon sound, a notice ten minutes before a session goes cold, pouring out idle sessions, and the day's bill.
 - "Show sample sessions" fills the tray with made-up ones.
 
@@ -47,6 +57,6 @@ Demli reads the files Claude Code keeps in `~/.claude` and shows them. It has no
 
 A session's state comes from its registry file. Warmth comes from the last model call in its transcript: the time of the call, and whether its cache was written for one hour or five minutes. The level is the size of that call's prompt against the context window, or against `autoCompactWindow` if you set one. These files are internal to Claude Code and may change.
 
-The tray is three.js: hammered copper, bent light through glass, and tea that absorbs light by its depth. Tests run with `npm test`.
+The tray is three.js: hammered copper, bent light through glass, and tea that absorbs light by its depth. Tests run with `npm test` and `claude plugin test .`.
 
 MIT. Third-party files are listed in [THIRD-PARTY.md](THIRD-PARTY.md). Not affiliated with Anthropic.

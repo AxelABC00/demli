@@ -3,14 +3,15 @@
 .tray { --ink: #1f1714; --soft: #6b5a50; --paper: #fbf8f2; --line: #2b1d16; --tea: #a5210c; --amber: #f4bb3a; position: relative; width: 100%; height: 100%; font: 500 13px/1.3 Hanken, system-ui, sans-serif; color: var(--ink); user-select: none; -webkit-user-select: none; cursor: default; }
 .tray canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .tray button { font: inherit; color: inherit; cursor: pointer; }
-.tag { position: absolute; left: 0; top: 0; max-width: 168px; padding: 5px 10px 6px; background: var(--paper); border: 1.5px solid var(--line); border-radius: 7px; text-align: left; box-shadow: 0 2px 0 rgba(43, 29, 22, .35); will-change: transform; }
+.tag { position: absolute; left: 0; top: 0; max-width: 168px; padding: 5px 10px 6px; background: var(--paper); border: 1.5px solid var(--line); border-radius: 7px; text-align: left; box-shadow: 0 2px 0 rgba(43, 29, 22, .35); will-change: transform; transition: opacity .12s; }
+.tag.near { z-index: 3; max-width: 220px; }
+.tight .tag:not(.near):not([data-state=asking]) span { display: none; }
 .tag b, .tag span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tag b { font-weight: 700; } .tag span { font-size: 12px; color: var(--soft); font-variant-numeric: tabular-nums; }
 .tag[data-state=asking] { background: var(--amber); } .tag[data-state=asking] span { color: var(--ink); font-weight: 600; }
 .tag[data-cold=true] { background: #e6e0d8; }
 .tag:focus-visible, .menu button:focus-visible { outline: 3px solid #2f6fd6; outline-offset: 2px; }
 .small .tag { max-width: 136px; padding: 3px 7px 4px; } .small .tag b { font-size: 12px; } .small .tag span { font-size: 11px; }
-.tiny .tag:not(.near):not([data-state=asking]):not(:focus-visible) { visibility: hidden; }
 .small .menu { width: 206px; padding: 10px 11px 11px; } .small .bill { width: 252px; padding: 14px 16px 16px; }
 .menu { position: absolute; width: 232px; padding: 13px 14px 14px; background: var(--paper); border: 1.5px solid var(--line); border-radius: 10px; box-shadow: 0 10px 28px rgba(20, 10, 5, .42); z-index: 5; animation: up .14s ease-out; }
 @keyframes up { from { opacity: 0; transform: translateY(6px); } }
@@ -21,11 +22,13 @@
 .menu button.main { background: var(--line); color: var(--paper); } .menu button.pour { color: var(--tea); border-color: var(--tea); } .menu button.pour.sure { background: var(--tea); color: #fff; }
 .menu button:hover { filter: brightness(.94); } .menu button.main:hover { filter: brightness(1.35); }
 [hidden] { display: none !important; }
-.fold { position: absolute; left: 0; top: 0; width: 28px; height: 28px; padding: 0; border: 1.5px solid var(--line); border-radius: 50%; background: var(--paper); }
-.fold::before { content: ""; position: absolute; left: 7px; right: 7px; top: 11.5px; height: 2px; background: var(--line); } .fold:hover { background: #fff; }
-.grip { position: absolute; left: 0; top: 0; width: 28px; height: 28px; box-sizing: border-box; border: 1.5px solid var(--line); border-radius: 50%; background: var(--paper); cursor: nwse-resize; }
-.grip::before { content: ""; position: absolute; inset: 7px; border: solid var(--line); border-width: 0 2px 2px 0; } .grip:hover { background: #fff; }
-.folded .tag, .folded .fold, .folded .grip { display: none; }
+.fold { position: absolute; left: 0; top: 0; width: 30px; height: 30px; padding: 0; box-sizing: border-box; border: 0; border-radius: 50%; opacity: 0; transition: opacity .15s;
+  /* A tea saucer in small: porcelain, gold lip, red line. */
+  background: radial-gradient(circle at 50% 50%, #fffdf8 0 43%, #a81824 44% 48%, #f7f2e8 50% 61%, #8d6420 63%, #e9c873 66% 69%, #7a5418 71%); box-shadow: 0 3px 6px rgba(25, 12, 5, .5), inset 0 1px 1px rgba(255, 255, 255, .7); }
+.fold::before { content: ""; position: absolute; left: 10px; right: 10px; top: 14px; height: 2.5px; border-radius: 2px; background: #a81824; }
+.over .fold, .fold:focus-visible { opacity: 1; } .fold:hover { filter: brightness(1.08) saturate(1.15); } .fold:focus-visible { outline: 3px solid #2f6fd6; outline-offset: 2px; }
+.rim { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; opacity: 0; transition: opacity .12s; } .rim ellipse { fill: none; stroke: #ffe9c4; stroke-width: 3.5; } .edge .rim { opacity: .95; }
+.folded .tag, .folded .fold, .folded .rim { display: none; }
 .badge { position: absolute; right: 12%; top: 16%; min-width: 22px; height: 22px; padding: 0 5px; box-sizing: border-box; border: 1.5px solid var(--line); border-radius: 11px; background: var(--paper); font-size: 12px; font-weight: 700; line-height: 19px; text-align: center; font-variant-numeric: tabular-nums; pointer-events: none; } .badge[data-asks=true] { background: var(--amber); }
 .empty { position: absolute; left: 50%; top: 56%; transform: translate(-50%, -50%); text-align: center; padding: 9px 16px 10px; background: var(--paper); border: 1.5px solid var(--line); border-radius: 9px; }
 .empty b { display: block; font-size: 15px; font-weight: 700; } .empty span { color: var(--soft); }

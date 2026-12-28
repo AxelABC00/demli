@@ -13,7 +13,7 @@ export async function mount(root, { lang = 'en', tray = 'copper', sound = true, 
   let was = '';
   const tags = new Map(), empty = root.appendChild(el('div', 'empty')), more = root.appendChild(el('div', 'more')); empty.hidden = more.hidden = true; let folded = false, all = [];
   const put = root.appendChild(el('button', 'fold')), badge = root.appendChild(el('span', 'badge')); put.hidden = !onFold; badge.hidden = true; put.setAttribute('aria-label', w.fold); put.title = w.fold; put.onclick = (e) => { e.stopPropagation(); onFold(true); };
-  const grip = root.appendChild(el('div', 'grip')); grip.hidden = !drag; grip.title = w.size;
+  const rim = root.insertBefore(document.createElementNS('http://www.w3.org/2000/svg', 'svg'), empty); rim.setAttribute('class', 'rim'); rim.append(document.createElementNS('http://www.w3.org/2000/svg', 'ellipse')); let near = null;
   const size = () => { const r = root.getBoundingClientRect(); if (r.width && r.height) { scene.size(r.width, r.height); root.classList.toggle('small', r.width < 620); root.classList.toggle('tiny', r.width < 400); wake(); } };
 
   function closeMenu(focus) { if (!menu) return; const id = menu.id; menu.box.remove(); menu = null; scene.hover(null); if (focus) tags.get(id)?.focus(); wake(); }
@@ -32,21 +32,29 @@ export async function mount(root, { lang = 'en', tray = 'copper', sound = true, 
   }
   async function tip(id) { leaving.add(id); tags.get(id)?.remove(); tags.delete(id); if (sound) pouring(); wake(); await scene.empty(id); leaving.delete(id); render(); }
 
-  /** Labels must not cover each other: they slide down, or up beside the glass, until each has its own place. */
+  /** Every label gets a place of its own, the pressing ones first. One that finds none steps back until its glass is pointed at. */
   function place() {
-    const W = root.clientWidth, H = root.clientHeight, labels = [], put_ = { x: 0, y: 0, w: 28, h: 28 };
-    const order = [...tags].map(([id, t]) => ({ id, t, a: scene.anchor(id) })).filter((x) => x.a).sort((p, q) => p.a.tag[1] - q.a.tag[1]);
-    for (const { t, a } of order) {
-      const tw = t.offsetWidth, th = t.offsetHeight, x = Math.max(4, Math.min(W - tw - 4, a.tag[0] - tw / 2)); let y = Math.min(H - th - 5, a.tag[1] + 2);
-      for (const p of labels) if (x < p.x + p.w + 4 && x + tw + 4 > p.x && y < p.y + p.h + 3 && y + th + 3 > p.y) y = Math.min(H - th - 5, p.y + p.h + 3);
-      t.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`; t.style.opacity = a.shown; labels.push({ x, y, w: tw, h: th });
+    const W = root.clientWidth, H = root.clientHeight, labels = [], put_ = { x: 0, y: 0, w: 30, h: 30, fixed: 1 }, order = { asking: 0, working: 1, done: 2 };
+    const list = [...tags].map(([id, t]) => ({ id, t, a: scene.anchor(id), g: shown.find((g) => g.id === id) })).filter((x) => x.a && x.g).sort((p, q) => (q.id === near) - (p.id === near) || order[p.g.state] - order[q.g.state] || q.g.heat - p.g.heat || q.a.tag[1] - p.a.tag[1]);
+    root.classList.toggle('tight', list.length > (W < 380 ? 2 : W < 560 ? 4 : 6));
+    const hits = (x, y, w, h, p) => Math.max(0, Math.min(x + w, p.x + p.w) - Math.max(x, p.x)) * Math.max(0, Math.min(y + h, p.y + p.h) - Math.max(y, p.y));
+    const bodies = list.map(({ id, a }) => { const w = Math.abs(a.side - a.top[0]) * 1.35, y = a.top[1]; return { id, x: a.top[0] - w / 2, y, w, h: a.foot - y }; });
+    for (const { id, t, a } of list) {
+      const w = t.offsetWidth, h = t.offsetHeight; let best = null;
+      for (const [dx, dy] of [[0, 0], [0, 0.45], [-0.45, 0.1], [0.45, 0.1], [-0.6, -0.55], [0.6, -0.55], [0, 1.1], [-0.55, 0.9], [0.55, 0.9]]) {
+        const x = Math.max(3, Math.min(W - w - 3, a.tag[0] - w / 2 + dx * w)), y = Math.max(3, Math.min(H - h - 4, a.tag[1] - 2 + dy * h));
+        if (labels.some((p) => hits(x - 3, y - 2, w + 6, h + 4, p) > 0)) continue;
+        const cost = bodies.reduce((s, p) => s + hits(x, y, w, h, p) * (p.id === id ? 1.5 : 1), 0) / (w * h) + (Math.abs(dx) + Math.abs(dy)) * 0.16; if (!best || cost < best.cost) best = { x, y, cost };
+      }
+      const show = best && (best.cost < 0.75 || id === near || t.dataset.state === 'asking'); t.style.opacity = show ? a.shown : 0; t.style.pointerEvents = show ? '' : 'none'; if (!show) continue;
+      t.style.transform = `translate(${best.x.toFixed(1)}px, ${best.y.toFixed(1)}px)`; labels.push({ x: best.x, y: best.y, w, h });
     }
-    if (!put.hidden && !folded) { const o = outline(), x = o.x + o.rx * 0.8, y = o.y - o.ry * 0.86; put.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`; put_.x = x; put_.y = y; }
-    let hold = { x: -99, y: -99, w: 0, h: 0 }; if (!grip.hidden && !folded) { const o = outline(), x = o.x + o.rx * 0.76, y = o.y + o.ry * 0.7; grip.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`; hold = { x, y, w: 28, h: 28 }; }
+    if (!put.hidden && !folded) { const o = outline(), x = Math.min(W - 32, o.x + o.rx * 0.775 - 15), y = o.y - o.ry * 0.632 - 15; put.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`; put_.x = x; put_.y = y; const e = rim.firstChild; e.setAttribute('cx', o.x); e.setAttribute('cy', o.y); e.setAttribute('rx', o.rx - 1); e.setAttribute('ry', o.ry - 1); }
     if (menu) { const a = scene.anchor(menu.id); if (a) { const bw = menu.box.offsetWidth, bh = menu.box.offsetHeight, right = a.top[0] < W / 2, x = right ? a.top[0] + W * 0.078 : a.top[0] - bw - W * 0.078; menu.box.style.left = Math.max(6, Math.min(W - bw - 6, x)) + 'px'; menu.box.style.top = Math.max(6, Math.min(H - bh - 6, a.top[1] - 10)) + 'px'; } }
-    onLayout?.({ tray: folded ? { x: W / 2, y: H * 0.56, rx: W * 0.36, ry: H * 0.42 } : outline(), grip: hold, boxes: [...labels, ...(put.hidden || folded ? [] : [put_]), ...[menu?.box, bill, empty.hidden ? null : empty].filter(Boolean).map((b) => { const r = b.getBoundingClientRect(), o = root.getBoundingClientRect(); return { x: r.x - o.x, y: r.y - o.y, w: r.width, h: r.height }; })] });
+    onLayout?.({ tray: folded ? { x: W / 2, y: H * 0.56, rx: W * 0.36, ry: H * 0.42 } : outline(), boxes: [...labels, ...(put.hidden || folded ? [] : [put_]), ...[menu?.box, bill, empty.hidden ? null : empty].filter(Boolean).map((b) => { const r = b.getBoundingClientRect(), o = root.getBoundingClientRect(); return { x: r.x - o.x, y: r.y - o.y, w: r.width, h: r.height, fixed: 1 }; })] });
   }
-  const outline = () => { const r = scene.radius + 1.6, l = scene.project(-r, 1.2, 0), rr = scene.project(r, 1.2, 0), t = scene.project(0, 1.5, -r), b = scene.project(0, 0, r); return { x: (l[0] + rr[0]) / 2, y: (t[1] + b[1]) / 2, rx: (rr[0] - l[0]) / 2, ry: (b[1] - t[1]) / 2 }; };
+  /** The lip of the tray as it is seen: a circle in perspective is an ellipse, so its bounds are enough. */
+  const outline = () => { const p = Array.from({ length: 48 }, (_, i) => scene.project(Math.cos(i * Math.PI / 24) * (scene.radius + 1.55), 1.5, Math.sin(i * Math.PI / 24) * (scene.radius + 1.55))), X = p.map((q) => q[0]), Y = p.map((q) => q[1]), l = Math.min(...X), r = Math.max(...X), t = Math.min(...Y), b = Math.max(...Y); return { x: (l + r) / 2, y: (t + b) / 2, rx: (r - l) / 2, ry: (b - t) / 2 }; };
 
   function render() {
     const now = clock(); badge.hidden = !folded || !all.length; badge.textContent = all.filter((g) => g.state === 'asking').length || all.length; badge.dataset.asks = all.some((g) => g.state === 'asking');
@@ -74,9 +82,15 @@ export async function mount(root, { lang = 'en', tray = 'copper', sound = true, 
 
   let down = null;
   canvas.addEventListener('pointerdown', (e) => { if (e.button) return; const r = canvas.getBoundingClientRect(); down = { x: e.screenX, y: e.screenY, id: scene.pick(e.clientX - r.x, e.clientY - r.y), moved: false }; canvas.setPointerCapture(e.pointerId); });
-  canvas.addEventListener('pointermove', (e) => { const r = canvas.getBoundingClientRect(); if (down) { return; } const id = scene.pick(e.clientX - r.x, e.clientY - r.y); for (const [k, t] of tags) t.classList.toggle('near', k === id); canvas.style.cursor = id ? 'pointer' : drag ? 'grab' : 'default'; if (!menu) { scene.hover(id); wake(); } });
+  canvas.addEventListener('pointermove', (e) => { const r = canvas.getBoundingClientRect(); if (down) { return; } const id = scene.pick(e.clientX - r.x, e.clientY - r.y); point(e.clientX - r.x, e.clientY - r.y, id); });
   canvas.addEventListener('pointerup', (e) => { if (down && !down.moved && Math.hypot(e.screenX - down.x, e.screenY - down.y) < 5) { if (bill) closeBill(); else if (folded) onFold?.(false); else if (down.id) openMenu(down.id); else closeMenu(); } down = null; });
-  canvas.addEventListener('pointerleave', () => { if (!menu) { scene.hover(null); wake(); } });
+  root.addEventListener('pointerleave', () => point(null));
+  const atEdge = (x, y) => { const o = outline(), k = Math.hypot((x - o.x) / o.rx, (y - o.y) / o.ry); return drag && !folded && Math.abs(k - 1) * Math.min(o.rx, o.ry) < 9; };
+  /** What the pointer is over: a glass shows its label in full, the edge lights up to be pulled, and the fold button appears. */
+  function point(x, y, id = x === null ? null : scene.pick(x, y)) {
+    const on = x !== null, edge = on && !id && atEdge(x, y); if (root.classList.contains('over') !== on) root.classList.toggle('over', on); root.classList.toggle('edge', edge);
+    canvas.style.cursor = id ? 'pointer' : edge ? 'nwse-resize' : drag ? 'grab' : 'default'; if (id === near) return; near = id; for (const [k, t] of tags) t.classList.toggle('near', k === id); if (!menu) scene.hover(id); place(); wake();
+  }
   root.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeMenu(true); closeBill(); } });
   const closeBill = () => { bill?.remove(); bill = null; wake(); };
 
@@ -96,7 +110,7 @@ export async function mount(root, { lang = 'en', tray = 'copper', sound = true, 
         el('p', '', b.list.length ? (tr ? `Bugün ${b.list.length} bardak, ${calls} yudum (model çağrısı). ` : `${b.list.length} glasses and ${calls} sips (model calls) today. `) + (b.cold ? (tr ? `${b.cold} kez çay soğudu, ${short(b.again, w)} jeton yeniden demlendi.` : `Tea went cold ${b.cold} times, ${short(b.again, w)} tokens were brewed again.`) : (tr ? 'Hiç çay soğumadı.' : 'Nothing went cold.')) : (tr ? 'Bugün henüz çay içilmedi.' : 'No tea yet today.')));
       const x = bill.appendChild(el('button', '', tr ? 'Kapat' : 'Close')); x.onclick = closeBill; x.focus({ preventScroll: true }); wake();
     },
-    tip, openMenu, closeMenu, clink, scene, wake,
+    point, tip, openMenu, closeMenu, clink, scene, wake,
   };
   return api;
 }

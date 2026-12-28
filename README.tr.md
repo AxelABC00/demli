@@ -32,10 +32,20 @@ Uygulama Apple onayından geçirilmedi, bu yüzden ilk açılışta engellenir. 
 git clone https://github.com/AxelABC00/demli && cd demli && mac/build.sh && open build/Demli.app
 ```
 
+### Claude Code'un içinde
+
+Aynı bardaklar, uygulama olmadan da sohbetin yanındaki panelde durabilir:
+
+```bash
+claude plugin install demli --marketplace AxelABC00/demli
+```
+
+Sonra bir sohbette `/demli` yaz. Bardak resimleri Claude masaüstü uygulamasında ve resim gösterebilen terminallerde (Kitty, Ghostty, iTerm2) çıkar, ötekilerde yalnız yazı görünür. Linux'ta da çalışır.
+
 ## Kullanım
 
-- Tepsiyi metalinden tutup taşı. Boyunu sağ alttaki tutamaçla ya da iki parmakla değiştir.
-- Eksi düğmesi tepsiyi, seni en çok bekleyen tek bardağa küçültür. Bardağa tıklayınca ya da ⌥⌘D ile geri açılır.
+- Tepsiyi metalinden tutup taşı. Boyunu kenarından çekerek ya da iki parmakla değiştir.
+- Fareyle tepsinin üstüne gelince sağ üstte çıkan düğme tepsiyi, seni en çok bekleyen tek bardağa küçültür. Bardağa tıklayınca ya da ⌥⌘D ile geri açılır.
 - Tepsiye sağ tıkla ya da menü çubuğundaki bardağı aç: pencerelerin üstünde ya da widget gibi masaüstünde durması, bakır, pirinç ve gümüş tepsi, kaşık sesi, soğumadan on dakika önce haber, boşta kalan bardağı dökme ve günün adisyonu orada.
 - "Örnek sohbetleri göster" tepsiyi uydurma sohbetlerle doldurur.
 

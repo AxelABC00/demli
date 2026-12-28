@@ -1,7 +1,8 @@
 #!/bin/sh
-# Prints every live Claude Code session: its registry file, running helpers, and the last model calls of its transcript.
+# Prints the person's language, then every live Claude Code session: its registry file, running helpers, and the last model calls of its transcript.
 # Reads only. Nothing leaves this machine.
 base="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+printf '%s' "$( (defaults read io.github.axelabc00.demli lang 2>/dev/null | sed 's/.*/"&"/'; defaults read -g AppleLanguages 2>/dev/null; echo "\"${LC_ALL:-$LANG}\"") | sed -n 's/.*"\([A-Za-z]*\).*".*/\1/p' | head -n 1)"
 for f in "$base"/sessions/*.json; do
   [ -f "$f" ] || continue
   pid=$(basename "$f" .json); case "$pid" in *[!0-9]*) continue;; esac

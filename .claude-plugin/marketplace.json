@@ -1,0 +1,1 @@
+{ "name": "demli", "owner": { "name": "Alperen Berke Çetinkaya" }, "description": "Claude Code sessions as glasses of tea", "plugins": [{ "name": "demli", "source": "./" }] }

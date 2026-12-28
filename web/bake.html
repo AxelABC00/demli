@@ -1,0 +1,11 @@
+<!doctype html><meta charset="utf-8"><style>body{margin:0;background:#33434b}canvas{width:200px;height:228px}</style><canvas id="c"></canvas>
+<script type="importmap">{"imports":{"three":"./lib/three.module.js"}}</script><script type="module">
+// Draws the still glasses the Claude Code pane shows, with the same scene as the app. Open it and read window.pictures.
+import { Tray } from './scene.js'; const c = document.getElementById('c'), out = {};
+const t = new Tray(c, { ratio: 1 }); await t.load('./assets/light.hdr'); t.fold(true); t.size(200, 228);
+for (const state of ['working', 'asking', 'done']) for (const [w, heat] of [['hot', 1], ['warm', 0.3], ['cold', 0]]) for (const room of [15, 50, 85]) {
+  const id = `${state}-${w}-${room}`; for (const g of t.glasses.values()) t.scene.remove(g.G); t.glasses.clear(); t.set([{ id, state, heat, room: room / 100, agents: 0 }]); const g = t.glasses.get(id); g.su.seed.value = 11; g.phase = 0.9;
+  for (let i = 0; i < 90; i++) { t.tick = 0; t.draw(3 + i / 30, 0.12); } out[id] = c.toDataURL('image/png');
+}
+window.pictures = out; window.hazir = true;
+</script>

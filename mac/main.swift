@@ -26,7 +26,7 @@ final class TrayPanel: NSPanel {
     override func constrainFrameRect(_ r: NSRect, to s: NSScreen?) -> NSRect { r }
     var isLabel: (NSPoint) -> Bool = { _ in false }, isGrip: (NSPoint) -> Bool = { _ in false }, resized: (CGFloat) -> Void = { _ in }, moved: () -> Void = {}
     private var grab: (mouse: NSPoint, origin: NSPoint)?, sizing: (mouse: NSPoint, frame: NSRect)?, dragging = false
-    /// Grows from the top left corner when pulled by the handle, from the middle when pinched.
+    /// Grows from the middle, so the edge stays under the hand.
     private func resize(_ f: NSRect, by: CGFloat, anchor: CGFloat) {
         guard f.width > 200 else { return }
         let w = min(1200, max(280, f.width + by)).rounded(), h = (w * 0.74).rounded()
@@ -39,12 +39,17 @@ final class TrayPanel: NSPanel {
         switch e.type {
         case .magnify: resize(frame, by: frame.width * e.magnification, anchor: 0.5); if e.phase == .ended { resized(frame.width) }; return
         case .leftMouseDown where isGrip(e.locationInWindow): sizing = (p, frame); return
-        case .leftMouseDragged where sizing != nil: let s = sizing!; resize(s.frame, by: ((p.x - s.mouse.x) + (s.mouse.y - p.y)) * 0.7, anchor: 0); return
+        case .leftMouseDragged where sizing != nil: let s = sizing!; let c = NSPoint(x: s.frame.midX, y: s.frame.midY), a = hypot(s.mouse.x - c.x, s.mouse.y - c.y), b = hypot(p.x - c.x, p.y - c.y); resize(s.frame, by: s.frame.width * (b / max(a, 1) - 1), anchor: 0.5); return
         case .leftMouseUp where sizing != nil: sizing = nil; resized(frame.width); return
         case .leftMouseDown: grab = isLabel(e.locationInWindow) ? nil : (p, frame.origin); dragging = false
         case .leftMouseDragged:
             if let g = grab { if dragging || hypot(p.x - g.mouse.x, p.y - g.mouse.y) > 4 { dragging = true; setFrameOrigin(NSPoint(x: g.origin.x + p.x - g.mouse.x, y: g.origin.y + p.y - g.mouse.y)) }; return }
-        case .leftMouseUp: if dragging { moved() }; grab = nil; dragging = false
+        case .leftMouseUp where dragging:
+            // The press ends far from where it began, so the page does not take it for a click.
+            moved(); grab = nil; dragging = false
+            if let away = NSEvent.mouseEvent(with: .leftMouseUp, location: NSPoint(x: -900, y: -900), modifierFlags: [], timestamp: e.timestamp, windowNumber: windowNumber, context: nil, eventNumber: e.eventNumber, clickCount: 1, pressure: 0) { super.sendEvent(away) }
+            return
+        case .leftMouseUp: grab = nil
         default: break
         }
         super.sendEvent(e)
@@ -57,7 +62,7 @@ final class TrayView: WKWebView { override func acceptsFirstMouse(for e: NSEvent
 final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, WKScriptMessageHandlerWithReply, WKNavigationDelegate, UNUserNotificationCenterDelegate {
     enum Place: String { case above, normal, desktop }
     let d = UserDefaults.standard, sessions = Sessions(base: home), sizes: [(String, Double)] = [("small", 330), ("medium", 440), ("large", 620), ("huge", 860)]
-    var panel: TrayPanel!, web: TrayView!, item: NSStatusItem!, timer: Timer?, shape: [[Double]] = [], ready = false, demo = false, busy = false
+    var panel: TrayPanel!, web: TrayView!, item: NSStatusItem!, timer: Timer?, shape: [[Double]] = [], seen: NSPoint?, ready = false, demo = false, busy = false
     var folded: Bool { d.bool(forKey: "folded") }
     var place: Place { Place(rawValue: d.string(forKey: "place") ?? "") ?? .above }
 
@@ -69,8 +74,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, WKScriptMessag
         web = TrayView(frame: .zero, configuration: c); web.setValue(false, forKey: "drawsBackground"); web.navigationDelegate = self
         panel = TrayPanel(contentRect: frame(), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isOpaque = false; panel.backgroundColor = .clear; panel.hasShadow = false; panel.hidesOnDeactivate = false; panel.isReleasedWhenClosed = false; panel.contentView = web; panel.title = "Demli"
-        panel.isLabel = { [weak self] p in guard let self else { return false }; let y = panel.frame.height - p.y; return shape.dropFirst(2).contains { $0.count == 4 && p.x >= $0[0] && p.x <= $0[0] + $0[2] && y >= $0[1] && y <= $0[1] + $0[3] } }
-        panel.isGrip = { [weak self] p in guard let self, shape.count > 1, shape[1].count == 4 else { return false }; let g = shape[1], y = panel.frame.height - p.y; return hypot(p.x - g[0] - g[2] / 2, y - g[1] - g[3] / 2) <= g[2] / 2 + 3 }
+        panel.isLabel = { [weak self] p in guard let self else { return false }; let y = panel.frame.height - p.y; return shape.dropFirst().contains { $0.count == 5 && p.x >= $0[0] && p.x <= $0[0] + $0[2] && y >= $0[1] && y <= $0[1] + $0[3] } }
+        panel.isGrip = { [weak self] p in guard let self, !folded, !shape.isEmpty else { return false }; return abs(edge(p.x, panel.frame.height - p.y)) < 9 && !panel.isLabel(p) }
         panel.resized = { [weak self] w in guard let self else { return }; d.set(Double(w), forKey: "width"); panel.moved() }
         panel.moved = { [weak self] in guard let self else { return }; d.set([Double(panel.frame.origin.x), Double(panel.frame.origin.y)], forKey: "origin") }
         settle(); load(); panel.orderFrontRegardless()
@@ -80,10 +85,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, WKScriptMessag
         let m = NSMenu(); m.delegate = self; item.menu = m
 
         // Only the tray and its labels take clicks; the clear corners of the window belong to whatever is behind.
-        NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved]) { [weak self] _ in self?.through() }
-        NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .rightMouseDown]) { [weak self] e in
-            if e.type == .rightMouseDown, e.window === self?.panel, let self { let m = NSMenu(); self.fill(m); m.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil); return nil }
-            self?.through(); return e
+        // The pointer is asked for rather than listened to: a window that is not in front is not told about it.
+        let eye = Timer(timeInterval: 0.08, repeats: true) { [weak self] _ in self?.through() }; eye.tolerance = 0.03; RunLoop.main.add(eye, forMode: .common)
+        NSEvent.addLocalMonitorForEvents(matching: [.rightMouseDown]) { [weak self] e in
+            guard let self, e.window === panel else { return e }
+            let m = NSMenu(); fill(m); m.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil); return nil
         }
         NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: panel, queue: .main) { [weak self] _ in self?.rest() }
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in self?.settle() }
@@ -119,14 +125,19 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, WKScriptMessag
         RegisterEventHotKey(UInt32(kVK_ANSI_D), UInt32(optionKey | cmdKey), EventHotKeyID(signature: 0x444D4C49, id: 1), GetApplicationEventTarget(), 0, &ref)
     }
     func through() {
-        guard !panel.held else { return }
-        let m = panel.mouseLocationOutsideOfEventStream, x = m.x, y = panel.frame.height - m.y
+        guard !panel.held, panel.isVisible, !shape.isEmpty else { return }
+        let g = NSEvent.mouseLocation, f = panel.frame, x = g.x - f.minX, y = f.maxY - g.y
+        guard f.contains(g) else { if seen != nil { seen = nil; panel.ignoresMouseEvents = true; js("demli.point(null)") }; return }
         let hit = shape.enumerated().contains { i, s in
-            guard s.count == 4, s[2] > 0 else { return false }
-            return i == 0 ? pow((x - s[0]) / s[2], 2) + pow((y - s[1]) / s[3], 2) <= 1 || (abs(x - s[0]) < s[2] * 0.8 && y < s[1] && y > s[1] - s[3] - panel.frame.height * 0.16) : x >= s[0] && x <= s[0] + s[2] && y >= s[1] && y <= s[1] + s[3]
+            guard s.count >= 4, s[2] > 0 else { return false }
+            return i == 0 ? edge(x, y) < 9 || (abs(x - s[0]) < s[2] * 0.8 && y < s[1] && y > s[1] - s[3] - f.height * 0.12) : x >= s[0] && x <= s[0] + s[2] && y >= s[1] && y <= s[1] + s[3]
         }
         if panel.ignoresMouseEvents == hit { panel.ignoresMouseEvents = !hit }
+        let now: NSPoint? = hit ? NSPoint(x: x, y: y) : nil
+        if now != seen { seen = now; js(hit ? "demli.point(\(x), \(y))" : "demli.point(null)") }
     }
+    /// How far a point lies outside the tray's edge, in points; negative inside.
+    func edge(_ x: Double, _ y: Double) -> Double { let s = shape[0]; return (hypot((x - s[0]) / s[2], (y - s[1]) / s[3]) - 1) * min(s[2], s[3]) }
     func rest() { js("demli.pause(\(!panel.occlusionState.contains(.visible)))") }
 
     // MARK: Page
@@ -218,9 +229,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, WKScriptMessag
         let s = shape[0], h = panel.frame.height, start = panel.frame.origin, saved = d.array(forKey: "origin"); var at = NSPoint(x: s[0], y: h - s[1] - s[3] * 0.86)
         func send(_ t: NSEvent.EventType, _ p: NSPoint) { panel.sendEvent(NSEvent.mouseEvent(with: t, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!) }
         send(.leftMouseDown, at); for _ in 0..<10 { at.x -= 6; at.y += 3; send(.leftMouseDragged, at); at.x += 6; at.y -= 3 }; send(.leftMouseUp, at)
+        web.evaluateJavaScript("document.querySelector('.menu') ? 'menu opened' : 'no menu'") { r, _ in print("after drag:", r ?? "?") }
         print("drag", Int(panel.frame.origin.x - start.x), Int(panel.frame.origin.y - start.y)); panel.setFrameOrigin(start); d.set(saved, forKey: "origin")
-        let w0 = d.double(forKey: "width"), g = shape[1]; at = NSPoint(x: g[0] + 14, y: h - g[1] - 14); send(.leftMouseDown, at)
-        let top = panel.frame.maxY; send(.leftMouseDragged, NSPoint(x: at.x + 100, y: at.y)); send(.leftMouseUp, at); print("resize", Int(panel.frame.width - CGFloat(w0)), "top kept", panel.frame.maxY == top); d.set(w0, forKey: "width"); panel.setFrameOrigin(start); d.set([Double(start.x), Double(start.y)], forKey: "origin"); settle()
+        let w0 = d.double(forKey: "width"), mid = panel.frame.midX; at = NSPoint(x: s[0] + s[2] * 0.5, y: h - s[1] - s[3] * 0.866 + 2); send(.leftMouseDown, at)
+        send(.leftMouseDragged, NSPoint(x: at.x + 30, y: at.y - 30)); send(.leftMouseUp, at); print("resize", Int(panel.frame.width - CGFloat(w0)), "centre kept", abs(panel.frame.midX - mid) < 2); d.set(w0, forKey: "width"); panel.setFrameOrigin(start); d.set([Double(start.x), Double(start.y)], forKey: "origin"); settle()
         let b = panel.frame; fold(true); let c = panel.frame; fold(false); print("fold", Int(c.width), Int(c.height), "back", panel.frame == b); panel.setFrameOrigin(start); d.set(saved, forKey: "origin")
         web.evaluateJavaScript("(()=>{const a=demli.api.scene.anchor('3').top;return [a[0],a[1]+40]})()") { [self] r, _ in
             let p = r as! [Double], q = NSPoint(x: p[0], y: Double(h) - p[1]); send(.leftMouseDown, q); send(.leftMouseUp, q)
