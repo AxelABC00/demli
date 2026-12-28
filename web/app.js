@@ -15,7 +15,7 @@ window.demli = {
     for (const g of all) { const left = g.coldAt - now; if (warn && g.state !== 'working' && left > 0 && left < 10 * 60e3 && told.get(g.id) !== g.coldAt) { told.set(g.id, g.coldAt); send({ type: 'notify', id: g.id, title: g.name, text: `${lang === 'tr' ? 'Çayı' : 'Its tea'} ${w.soon}. ${w.again(Math.round(g.tokens / 1000) + w.k)}.` }); } }
     send({ type: 'count', asking: all.filter((g) => g.state === 'asking').length, all: all.length });
   },
-  set(o) { if ('warn' in o) warn = o.warn; api.set(o); }, pause: (p) => api.pause(p), fold: (on) => api.fold(on), point: (x, y) => api.point(x, y), bill: (rows) => api.bill(sample ? demoBill(lang) : bill(rows)), poured: (id) => api.tip(id),
+  set(o) { if ('warn' in o) warn = o.warn; api.set(o); }, pause: (p) => api.pause(p), fold: (on) => api.fold(on), carried: () => api.carried(), point: (x, y) => api.point(x, y), bill: (rows) => api.bill(sample ? demoBill(lang) : bill(rows)), poured: (id) => api.tip(id),
   demo(on) { sample = on ? demo(lang, Date.now(), +(q.get('n') ?? 4)) : null; if (on) api.show(sample, Date.now); }, api,
 };
 if (q.get('demo')) window.demli.demo(true); if (q.get('fold')) api.fold(true); if (q.get('point')) setTimeout(() => api.point(...q.get('point').split(',').map(Number)), 900); if (q.get('menu')) setTimeout(() => api.openMenu(q.get('menu')), 900); if (q.get('tip')) setTimeout(() => { api.tip(q.get('tip')); }, 900); if (q.get('bill')) setTimeout(() => window.demli.bill([]), 900);

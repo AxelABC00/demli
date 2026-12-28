@@ -80,10 +80,12 @@ export async function mount(root, { lang = 'en', tray = 'copper', sound = true, 
 
   new ResizeObserver(size).observe(root); size();
 
-  let down = null;
+  // A press that carried the tray is not a click, whatever it ended on.
+  let down = null, carried = false;
+  addEventListener('pointerdown', () => { carried = false; }, true); addEventListener('pointerup', () => setTimeout(() => { carried = false; }), true); addEventListener('click', (e) => { if (carried) { e.stopPropagation(); e.preventDefault(); } }, true);
   canvas.addEventListener('pointerdown', (e) => { if (e.button) return; const r = canvas.getBoundingClientRect(); down = { x: e.screenX, y: e.screenY, id: scene.pick(e.clientX - r.x, e.clientY - r.y), moved: false }; canvas.setPointerCapture(e.pointerId); });
   canvas.addEventListener('pointermove', (e) => { const r = canvas.getBoundingClientRect(); if (down) { return; } const id = scene.pick(e.clientX - r.x, e.clientY - r.y); point(e.clientX - r.x, e.clientY - r.y, id); });
-  canvas.addEventListener('pointerup', (e) => { if (down && !down.moved && Math.hypot(e.screenX - down.x, e.screenY - down.y) < 5) { if (bill) closeBill(); else if (folded) onFold?.(false); else if (down.id) openMenu(down.id); else closeMenu(); } down = null; });
+  canvas.addEventListener('pointerup', (e) => { if (down && !carried && Math.hypot(e.screenX - down.x, e.screenY - down.y) < 5) { if (bill) closeBill(); else if (folded) onFold?.(false); else if (down.id) openMenu(down.id); else closeMenu(); } down = null; });
   root.addEventListener('pointerleave', () => point(null));
   const atEdge = (x, y) => { const o = outline(), k = Math.hypot((x - o.x) / o.rx, (y - o.y) / o.ry); return drag && !folded && Math.abs(k - 1) * Math.min(o.rx, o.ry) < 9; };
   /** What the pointer is over: a glass shows its label in full, the edge lights up to be pulled, and the fold button appears. */
@@ -110,7 +112,7 @@ export async function mount(root, { lang = 'en', tray = 'copper', sound = true, 
         el('p', '', b.list.length ? (tr ? `Bugün ${b.list.length} bardak, ${calls} yudum (model çağrısı). ` : `${b.list.length} glasses and ${calls} sips (model calls) today. `) + (b.cold ? (tr ? `${b.cold} kez çay soğudu, ${short(b.again, w)} jeton yeniden demlendi.` : `Tea went cold ${b.cold} times, ${short(b.again, w)} tokens were brewed again.`) : (tr ? 'Hiç çay soğumadı.' : 'Nothing went cold.')) : (tr ? 'Bugün henüz çay içilmedi.' : 'No tea yet today.')));
       const x = bill.appendChild(el('button', '', tr ? 'Kapat' : 'Close')); x.onclick = closeBill; x.focus({ preventScroll: true }); wake();
     },
-    point, tip, openMenu, closeMenu, clink, scene, wake,
+    point, carried() { carried = true; }, tip, openMenu, closeMenu, clink, scene, wake,
   };
   return api;
 }

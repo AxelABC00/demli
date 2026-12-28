@@ -24,7 +24,7 @@ final class Files: NSObject, WKURLSchemeHandler {
 final class TrayPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override func constrainFrameRect(_ r: NSRect, to s: NSScreen?) -> NSRect { r }
-    var isLabel: (NSPoint) -> Bool = { _ in false }, isGrip: (NSPoint) -> Bool = { _ in false }, resized: (CGFloat) -> Void = { _ in }, moved: () -> Void = {}
+    var isLabel: (NSPoint) -> Bool = { _ in false }, isGrip: (NSPoint) -> Bool = { _ in false }, resized: (CGFloat) -> Void = { _ in }, moved: () -> Void = {}, carried: () -> Void = {}
     private var grab: (mouse: NSPoint, origin: NSPoint)?, sizing: (mouse: NSPoint, frame: NSRect)?, dragging = false
     /// Grows from the middle, so the edge stays under the hand.
     private func resize(_ f: NSRect, by: CGFloat, anchor: CGFloat) {
@@ -43,12 +43,8 @@ final class TrayPanel: NSPanel {
         case .leftMouseUp where sizing != nil: sizing = nil; resized(frame.width); return
         case .leftMouseDown: grab = isLabel(e.locationInWindow) ? nil : (p, frame.origin); dragging = false
         case .leftMouseDragged:
-            if let g = grab { if dragging || hypot(p.x - g.mouse.x, p.y - g.mouse.y) > 4 { dragging = true; setFrameOrigin(NSPoint(x: g.origin.x + p.x - g.mouse.x, y: g.origin.y + p.y - g.mouse.y)) }; return }
-        case .leftMouseUp where dragging:
-            // The press ends far from where it began, so the page does not take it for a click.
-            moved(); grab = nil; dragging = false
-            if let away = NSEvent.mouseEvent(with: .leftMouseUp, location: NSPoint(x: -900, y: -900), modifierFlags: [], timestamp: e.timestamp, windowNumber: windowNumber, context: nil, eventNumber: e.eventNumber, clickCount: 1, pressure: 0) { super.sendEvent(away) }
-            return
+            if let g = grab { if dragging || hypot(p.x - g.mouse.x, p.y - g.mouse.y) > 4 { if !dragging { dragging = true; carried() }; setFrameOrigin(NSPoint(x: g.origin.x + p.x - g.mouse.x, y: g.origin.y + p.y - g.mouse.y)) }; return }
+        case .leftMouseUp where dragging: moved(); grab = nil; dragging = false
         case .leftMouseUp: grab = nil
         default: break
         }
@@ -77,6 +73,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, WKScriptMessag
         panel.isLabel = { [weak self] p in guard let self else { return false }; let y = panel.frame.height - p.y; return shape.dropFirst().contains { $0.count == 5 && p.x >= $0[0] && p.x <= $0[0] + $0[2] && y >= $0[1] && y <= $0[1] + $0[3] } }
         panel.isGrip = { [weak self] p in guard let self, !folded, !shape.isEmpty else { return false }; return abs(edge(p.x, panel.frame.height - p.y)) < 9 && !panel.isLabel(p) }
         panel.resized = { [weak self] w in guard let self else { return }; d.set(Double(w), forKey: "width"); panel.moved() }
+        panel.carried = { [weak self] in self?.js("demli.carried()") }
         panel.moved = { [weak self] in guard let self else { return }; d.set([Double(panel.frame.origin.x), Double(panel.frame.origin.y)], forKey: "origin") }
         settle(); load(); panel.orderFrontRegardless()
 
@@ -234,10 +231,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, WKScriptMessag
         let w0 = d.double(forKey: "width"), mid = panel.frame.midX; at = NSPoint(x: s[0] + s[2] * 0.5, y: h - s[1] - s[3] * 0.866 + 2); send(.leftMouseDown, at)
         send(.leftMouseDragged, NSPoint(x: at.x + 30, y: at.y - 30)); send(.leftMouseUp, at); print("resize", Int(panel.frame.width - CGFloat(w0)), "centre kept", abs(panel.frame.midX - mid) < 2); d.set(w0, forKey: "width"); panel.setFrameOrigin(start); d.set([Double(start.x), Double(start.y)], forKey: "origin"); settle()
         let b = panel.frame; fold(true); let c = panel.frame; fold(false); print("fold", Int(c.width), Int(c.height), "back", panel.frame == b); panel.setFrameOrigin(start); d.set(saved, forKey: "origin")
-        web.evaluateJavaScript("(()=>{const a=demli.api.scene.anchor('3').top;return [a[0],a[1]+40]})()") { [self] r, _ in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [self] in web.evaluateJavaScript("(()=>{const a=demli.api.scene.anchor('3').top;return [a[0],a[1]+40]})()") { [self] r, _ in
             let p = r as! [Double], q = NSPoint(x: p[0], y: Double(h) - p[1]); send(.leftMouseDown, q); send(.leftMouseUp, q)
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [self] in web.evaluateJavaScript("document.querySelector('.menu')?.innerText ?? 'no menu'") { r, _ in print("click", (r as? String ?? "?").replacingOccurrences(of: "\n", with: " | ")); exit(0) } }
-        }
+        } }
     }
     /// `--shot file.png` saves what the tray looks like and quits; used to check a build.
     func shoot(_ path: String) {
