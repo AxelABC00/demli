@@ -304,6 +304,7 @@ export class Tray {
     const e = 0.62, y = Math.sin(e) * this.dist * this.back, z = Math.cos(e) * this.dist * this.back; this.cam.position.set(Math.sin(this.sway) * z, y, Math.cos(this.sway) * z); this.cam.lookAt(0, this.folded ? 5 : 2.9 + this.radius * 0.02, 0); this.cam.updateMatrixWorld();
     // The shadow map is the dearest part of a frame, and most frames do not move what casts it.
     this.busy = moving || [...this.glasses.values()].some((g) => g.carry < 1 || g.lift > 0.01 || g.s.state === 'working' || (g.s.state === 'asking' && (t + g.phase) % 2.8 < 0.9)); this.moving = moving; this.tick = (this.tick ?? 0) + 1; this.r.shadowMap.autoUpdate = false; if (moving || this.tick < 8 || (spoons && this.tick % 3 === 0) || this.tick % 40 === 0) this.r.shadowMap.needsUpdate = true;
+    if (this.view) { this.cam.position.set(...this.view.from); this.cam.lookAt(...this.view.to); this.cam.updateMatrixWorld(); }
     this.r.render(this.scene, this.cam); return alive;
   }
 
