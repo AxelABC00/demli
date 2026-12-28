@@ -38,3 +38,6 @@
 .bill dl { margin: 12px 0; } .bill dl div { display: flex; justify-content: space-between; gap: 12px; padding: 5px 0; border-bottom: 1px dashed #c9bcae; } .bill dt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .bill dd { margin: 0; font-weight: 650; white-space: nowrap; }
 .bill p { margin: 0 0 12px; } .bill button { width: 100%; min-height: 36px; border: 1.5px solid var(--line); border-radius: 7px; background: var(--line); color: #fff; font-weight: 650; }
 @media (prefers-reduced-motion: reduce) { .menu { animation: none; } }
+.folded .empty { inset: auto; left: 50%; top: 56%; width: max-content; padding: 6px 10px; transform: translate(-50%, -50%); pointer-events: none; }
+.folded .empty b { font-size: 12px; }
+.folded .empty span { display: none; }

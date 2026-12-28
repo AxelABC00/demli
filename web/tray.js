@@ -1,6 +1,6 @@
 // The tray with its labels and menu. It does not know where the sessions come from: whoever creates it calls show().
 import { Tray, MAX } from './scene.js';
-import { serve, say, words, short } from './core.js';
+import { serve, say, words, short, without } from './core.js';
 import { clink, pouring } from './sound.js';
 
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
@@ -9,7 +9,7 @@ export async function mount(root, { lang = 'en', tray = 'copper', sound = true, 
   root.classList.add('tray'); const canvas = root.appendChild(el('canvas')); canvas.setAttribute('role', 'img');
   const scene = new Tray(canvas, { ratio, look }); await scene.load(light); scene.setTray(tray);
   const still = matchMedia('(prefers-reduced-motion: reduce)');
-  let w = words(lang), shown = [], hidden = 0, clock = () => Date.now(), menu = null, bill = null, raf = 0, before = 0, slow = 0, paused = false, first = true, leaving = new Set(), time = 0, hot = 0;
+  let w = words(lang), shown = [], hidden = 0, clock = () => Date.now(), menu = null, bill = null, raf = 0, before = 0, slow = 0, paused = false, first = true, leaving = new Set(), poured = new Map(), listed = [], time = 0, hot = 0;
   let was = '';
   const tags = new Map(), empty = root.appendChild(el('div', 'empty')), more = root.appendChild(el('div', 'more')); empty.hidden = more.hidden = true; let folded = false, all = [];
   const put = root.appendChild(el('button', 'fold')), badge = root.appendChild(el('span', 'badge')); put.hidden = !onFold; badge.hidden = true; put.setAttribute('aria-label', w.fold); put.title = w.fold; put.onclick = (e) => { e.stopPropagation(); onFold(true); };
@@ -30,7 +30,7 @@ export async function mount(root, { lang = 'en', tray = 'copper', sound = true, 
     };
     scene.hover(id); place(); a.focus({ preventScroll: true }); wake();
   }
-  async function tip(id) { leaving.add(id); tags.get(id)?.remove(); tags.delete(id); if (sound) pouring(); wake(); await scene.empty(id); leaving.delete(id); render(); }
+  async function tip(id) { if (poured.has(id)) return; poured.set(id, Date.now()); leaving.add(id); if (sound) pouring(); const gone = scene.empty(id); api.show(listed); wake(); await gone; leaving.delete(id); render(); }
 
   /** Every label gets a place of its own, the pressing ones first. One that finds none steps back until its glass is pointed at. */
   function place() {
@@ -66,7 +66,7 @@ export async function mount(root, { lang = 'en', tray = 'copper', sound = true, 
       const s = say(g, w, now); if (t.firstChild.textContent !== g.name) t.firstChild.textContent = g.name; if (t.lastChild.textContent !== s.line) t.lastChild.textContent = s.line; t.dataset.state = g.state; t.dataset.cold = g.state === 'done' && g.heat <= 0 && g.coldAt > 0; key += g.id + s.line + g.name + g.state + g.agents;
     }
     if (menu && !live.some((g) => g.id === menu.id)) closeMenu();
-    empty.hidden = folded || live.length > 0 || leaving.size > 0; empty.replaceChildren(el('b', '', w.empty), el('span', '', w.emptyHow)); more.hidden = folded || !hidden; more.textContent = w.more(hidden);
+    empty.hidden = live.length > 0 || leaving.size > 0; empty.replaceChildren(el('b', '', w.empty), el('span', '', w.emptyHow)); more.hidden = folded || !hidden; more.textContent = w.more(hidden);
     canvas.setAttribute('aria-label', live.map((g) => `${g.name}: ${say(g, w, now).line}`).join('. ') || w.empty); if (key !== was) { was = key; wake(); } else if (!raf && !paused) raf = requestAnimationFrame(frame);
   }
 
@@ -98,11 +98,11 @@ export async function mount(root, { lang = 'en', tray = 'copper', sound = true, 
 
   const api = {
     show(list, now) {
-      if (now) clock = typeof now === 'function' ? now : () => now; const was = new Map(shown.map((g) => [g.id, g.state])); all = list; ({ shown, hidden } = serve(all, folded ? 1 : MAX));
+      if (now) clock = typeof now === 'function' ? now : () => now; const was = new Map(shown.map((g) => [g.id, g.state])); listed = list; all = without(list, poured, Date.now()); ({ shown, hidden } = serve(all, folded ? 1 : MAX));
       if (!first && sound && shown.some((g) => g.state === 'asking' && was.get(g.id) !== 'asking')) clink(); first = false; render();
     },
     set(o) { if (o.lang) w = words(o.lang); if (o.tray) scene.setTray(o.tray); if ('sound' in o) { if (o.sound && !sound && !o.quiet) clink(2); sound = o.sound; } render(); },
-    fold(on) { if (on === folded) return; closeMenu(); closeBill(); folded = on; root.classList.toggle('folded', on); scene.fold(on); size(); api.show(all); },
+    fold(on) { if (on === folded) return; closeMenu(); closeBill(); folded = on; root.classList.toggle('folded', on); scene.fold(on); size(); api.show(listed); },
     pause(p) { paused = p; if (!p) { before = performance.now(); wake(); } },
     bill(b, tr = w === words('tr')) {
       closeMenu(); closeBill(); bill = root.appendChild(el('section', 'bill')); const top = b.list.slice(0, 6), rest = b.list.length - top.length, calls = b.list.reduce((s, x) => s + x.calls, 0), dl = el('dl');

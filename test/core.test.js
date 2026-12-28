@@ -1,5 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert/strict';
-import { usageOf, lastUsage, glass, serve, say, words, blocks, bill, short } from '../web/core.js';
+import { usageOf, lastUsage, glass, serve, say, words, blocks, bill, short, without } from '../web/core.js';
 const NOW = Date.parse('2026-12-28T12:00:00Z'), MIN = 60e3;
 const call = (ago, { read = 0, wrote = 0, hour = true, id = 'm' + ago, model = 'claude-opus-5-6', ...rest } = {}) => JSON.stringify({ type: 'assistant', timestamp: new Date(NOW - ago * MIN).toISOString(), message: { id, model, usage: { input_tokens: 10, cache_read_input_tokens: read, cache_creation_input_tokens: wrote, cache_creation: { ephemeral_1h_input_tokens: hour ? wrote : 0, ephemeral_5m_input_tokens: hour ? 0 : wrote } } }, ...rest });
 const session = (o) => ({ pid: 1, sessionId: 'a', name: 'Pricing page', status: 'idle', startedAt: 1, statusUpdatedAt: NOW - MIN, ...o });
@@ -30,3 +30,11 @@ test('the bill counts a glass as cold only when the prompt was written again', (
   assert.equal(b.cold, 1); assert.equal(b.again, 5000); assert.equal(b.list[0].calls, 4); assert.equal(b.list.length, 2);
 });
 test('numbers read like a person writes them', () => { assert.equal(short(212400, words('tr')), '212 bin'); assert.equal(short(1.26e6, words('tr')), '1,3 milyon'); assert.equal(short(1.26e6, words('en')), '1.3M'); });
+
+test('a poured glass stays off the tray until its session is gone, and returns if it never ended', () => {
+  const poured = new Map([['a', 1000]]), ids = (l, t) => without(l, poured, t).map((g) => g.id).join();
+  assert.equal(ids([{ id: 'a' }, { id: 'b' }], 3000), 'b');
+  assert.equal(ids([{ id: 'b' }], 5000), 'b'); assert.equal(poured.size, 0);
+  assert.equal(ids([{ id: 'a' }, { id: 'b' }], 6000), 'a,b');
+  poured.set('a', 7000); assert.equal(ids([{ id: 'a' }], 28000), 'a');
+});

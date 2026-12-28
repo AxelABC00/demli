@@ -78,3 +78,9 @@ export function bill(rows) {
   const list = [...by.values()].map(({ last, ...b }) => b).sort((a, b) => b.calls - a.calls);
   return { list, cold: list.reduce((s, b) => s + b.cold, 0), again: list.reduce((s, b) => s + b.again, 0) };
 }
+
+/** A poured session takes a moment to end and is still listed meanwhile: leave it out until it is gone, or until it clearly did not end. */
+export function without(list, poured, now, wait = 20e3) {
+  for (const [id, at] of poured) if (now - at > wait || !list.some((g) => g.id === id)) poured.delete(id);
+  return list.filter((g) => !poured.has(g.id));
+}
