@@ -57,7 +57,8 @@ final class TrayView: WKWebView { override func acceptsFirstMouse(for e: NSEvent
 
 final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, WKScriptMessageHandlerWithReply, WKNavigationDelegate, UNUserNotificationCenterDelegate {
     enum Place: String { case above, normal, desktop }
-    let d = UserDefaults.standard, sessions = Sessions(base: home), sizes: [(String, Double)] = [("small", 330), ("medium", 440), ("large", 620), ("huge", 860)]
+    /// A trial run keeps its own settings, so checking a build never moves the tray someone is using.
+    let d = CommandLine.arguments.contains(where: { ["--selftest", "--shot", "--demo"].contains($0) }) ? UserDefaults(suiteName: "io.github.axelabc00.demli.trial")! : .standard, sessions = Sessions(base: home), sizes: [(String, Double)] = [("small", 330), ("medium", 440), ("large", 620), ("huge", 860)]
     var panel: TrayPanel!, web: TrayView!, item: NSStatusItem!, timer: Timer?, shape: [[Double]] = [], seen: NSPoint?, ready = false, demo = false, busy = false
     var folded: Bool { d.bool(forKey: "folded") }
     var place: Place { Place(rawValue: d.string(forKey: "place") ?? "") ?? .above }
@@ -116,9 +117,14 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, WKScriptMessag
         var f = frame(); f.origin = NSPoint(x: old.midX > s.midX ? old.maxX - f.width : old.minX, y: old.midY > s.midY ? old.maxY - f.height : old.minY)
         d.set([Double(f.origin.x), Double(f.origin.y)], forKey: "origin"); panel.setFrame(f, display: true); js("demli.fold(\(on))"); panel.orderFrontRegardless(); rest()
     }
+    /// The shortcut: a tray lying behind other windows comes forward for a while, one in sight folds or opens.
+    func call() {
+        guard !panel.occlusionState.contains(.visible) else { fold(!folded); return }
+        panel.level = .floating; panel.orderFrontRegardless(); DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [self] in settle() }
+    }
     func hotkey() {
         var ref: EventHotKeyRef?, spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
-        InstallEventHandler(GetApplicationEventTarget(), { _, _, me in let a = Unmanaged<App>.fromOpaque(me!).takeUnretainedValue(); DispatchQueue.main.async { a.fold(!a.folded) }; return noErr }, 1, &spec, Unmanaged.passUnretained(self).toOpaque(), nil)
+        InstallEventHandler(GetApplicationEventTarget(), { _, _, me in let a = Unmanaged<App>.fromOpaque(me!).takeUnretainedValue(); DispatchQueue.main.async { a.call() }; return noErr }, 1, &spec, Unmanaged.passUnretained(self).toOpaque(), nil)
         RegisterEventHotKey(UInt32(kVK_ANSI_D), UInt32(optionKey | cmdKey), EventHotKeyID(signature: 0x444D4C49, id: 1), GetApplicationEventTarget(), 0, &ref)
     }
     func through() {
@@ -156,10 +162,14 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, WKScriptMessag
             let raw = sessions.read(), window = sessions.window, text = json(raw)
             DispatchQueue.main.async { [self] in
                 busy = false; js("demli.show(\(text), \(window))")
-                let hours = d.integer(forKey: "autopour"); guard hours > 0, !demo else { return }
-                for s in sessions.found.values where s.status == "idle" && s.idleSince > 0 && Date().timeIntervalSince1970 - s.idleSince / 1000 > Double(hours) * 3600 {
+                let hours = d.integer(forKey: "autopour"), now = Date().timeIntervalSince1970; guard hours > 0, !demo else { return }
+                // The clock starts when the setting is made: choosing it never ends a session on the spot. One glass at a time.
+                if d.double(forKey: "autopourFrom") == 0 { d.set(now, forKey: "autopourFrom") }; let from = d.double(forKey: "autopourFrom")
+                for s in sessions.found.values where s.status == "idle" && s.idleSince > 0 && now - max(s.idleSince / 1000, from) > Double(hours) * 3600 {
                     let helping = raw.first { ($0["session"] as? [String: Any])?["sessionId"] as? String == s.id }?["agents"] as? Int ?? 0
-                    if helping == 0, sessions.pour(s.id) == nil { js("demli.poured('\(s.id)')") }
+                    if helping == 0, sessions.pour(s.id) == nil {
+                        js("demli.poured('\(s.id)')"); notify(s.id, t("Bir bardak döküldü", "Poured out a glass"), t("\(s.name): \(hours) saattir boştaydı. Yazışma duruyor, claude --resume ile açılır.", "\(s.name) sat idle for \(hours) hours. The conversation is kept; claude --resume brings it back.")); return
+                    }
                 }
             }
         }
@@ -213,7 +223,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, WKScriptMessag
         add(t("Soğumadan 10 dakika önce haber ver", "Tell me 10 minutes before one goes cold"), on: d.bool(forKey: "warn")) { [self] in
             let v = !d.bool(forKey: "warn"); d.set(v, forKey: "warn"); js("demli.set({warn:\(v)})"); if v { UNUserNotificationCenter.current().requestAuthorization(options: [.alert]) { _, _ in } }
         }
-        let a = sub(t("Boşta kalan bardağı kendin dök", "Pour out idle glasses by yourself")); for (h, v) in [(0, t("Hiçbir zaman", "Never")), (3, t("3 saat sonra", "After 3 hours")), (8, t("8 saat sonra", "After 8 hours")), (24, t("Bir gün sonra", "After a day"))] { add(v, on: d.integer(forKey: "autopour") == h, to: a) { [self] in d.set(h, forKey: "autopour") } }
+        let a = sub(t("Boşta kalan bardağı kendin dök", "Pour out idle glasses by yourself")); for (h, v) in [(0, t("Hiçbir zaman", "Never")), (3, t("3 saat sonra", "After 3 hours")), (8, t("8 saat sonra", "After 8 hours")), (24, t("Bir gün sonra", "After a day"))] { add(v, on: d.integer(forKey: "autopour") == h, to: a) { [self] in d.set(h, forKey: "autopour"); d.set(Date().timeIntervalSince1970, forKey: "autopourFrom"); if h > 0 { UNUserNotificationCenter.current().requestAuthorization(options: [.alert]) { _, _ in } } } }
         m.addItem(.separator())
         add(t("Örnek sohbetleri göster", "Show sample sessions"), on: demo) { [self] in demo.toggle(); js("demli.demo(\(demo))"); tick() }
         add(t("Bilgisayar açılınca başlat", "Open at login"), on: SMAppService.mainApp.status == .enabled) { SMAppService.mainApp.status == .enabled ? try? SMAppService.mainApp.unregister() : try? SMAppService.mainApp.register() }

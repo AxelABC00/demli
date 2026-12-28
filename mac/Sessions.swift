@@ -3,7 +3,7 @@ import Foundation
 
 /// Reads the files Claude Code keeps about its own sessions. Only reads them; nothing is sent anywhere.
 final class Sessions {
-    struct Found { let id: String, pid: Int32, procStart: String, host: String, cwd: String, status: String, idleSince: Double }
+    struct Found { let id: String, name: String, pid: Int32, procStart: String, host: String, cwd: String, status: String, idleSince: Double }
     let base: URL
     private var paths: [String: URL] = [:], tails: [String: (size: UInt64, date: Date, text: String)] = [:]
     private(set) var found: [String: Found] = [:]
@@ -23,7 +23,7 @@ final class Sessions {
                   let s = try? JSONSerialization.jsonObject(with: d) as? [String: Any], let id = s["sessionId"] as? String else { continue }
             let start = s["procStart"] as? String ?? ""
             guard Self.same(pid, start) else { continue }
-            now[id] = Found(id: id, pid: pid, procStart: start, host: s["hostSessionId"] as? String ?? "", cwd: s["cwd"] as? String ?? "", status: s["status"] as? String ?? "", idleSince: s["statusUpdatedAt"] as? Double ?? 0)
+            now[id] = Found(id: id, name: s["name"] as? String ?? (s["cwd"] as? NSString)?.lastPathComponent ?? "Claude", pid: pid, procStart: start, host: s["hostSessionId"] as? String ?? "", cwd: s["cwd"] as? String ?? "", status: s["status"] as? String ?? "", idleSince: s["statusUpdatedAt"] as? Double ?? 0)
             let t = transcript(id)
             // The page needs only these fields; paths, tokens and socket names stay here.
             let keep = s.filter { ["sessionId", "pid", "name", "cwd", "status", "waitingFor", "statusUpdatedAt", "startedAt", "hostSessionId"].contains($0.key) }
