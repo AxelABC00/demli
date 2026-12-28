@@ -2,7 +2,7 @@
 
 Your Claude Code sessions, as glasses of tea on a tray.
 
-[Türkçe](README.tr.md)
+[Try the tray in your browser](https://axelabc00.github.io/demli/) · [Watch the film](https://axelabc00.github.io/demli/#film) · [Türkçe](README.tr.md)
 
 ![A copper tray with four glasses of Turkish tea, each labelled with a Claude Code session](docs/tray.jpg)
 

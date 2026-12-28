@@ -2,7 +2,7 @@
 
 Açık Claude Code sohbetlerin, tepside birer bardak çay.
 
-[English](README.md)
+[Tepsiyi tarayıcında dene](https://axelabc00.github.io/demli/tr/) · [Filmi izle](https://axelabc00.github.io/demli/tr/#film) · [English](README.md)
 
 ![Bakır tepside dört bardak çay, her biri bir Claude Code sohbetinin adını taşıyor](docs/tepsi.jpg)
 
