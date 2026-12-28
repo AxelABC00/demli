@@ -1,0 +1,52 @@
+# Demli
+
+Your Claude Code sessions, as glasses of tea on a tray.
+
+[Türkçe](README.tr.md)
+
+![A copper tray with four glasses of Turkish tea, each labelled with a Claude Code session](docs/tray.jpg)
+
+You leave a session to get on with its work and forget about it. It finishes, or it stops to ask you something, and nobody notices. Come back an hour later and the prompt cache is gone too, so the first message re-reads the whole conversation at full price.
+
+Demli puts every open session on a tray at the edge of your screen, so you can see all that without switching to it.
+
+| On the tray | What it means |
+|---|---|
+| Steam | The session's cache is warm. Continuing is cheap. |
+| Dark, still tea | The cache has expired. Continuing re-reads everything. |
+| Spoon stirring | Claude is working. |
+| Spoon tapping the glass, yellow label | Claude is waiting for you. |
+| Spoon on the saucer | It has finished. |
+| Tea level | How much room is left in the conversation. |
+| Sugar cubes | Subagents at work. |
+
+Click a glass to **open** its session, or to **pour it out**. Pouring stops the session; the conversation stays on disk and you can resume it.
+
+## Install
+
+Needs macOS 13 or later and Claude Code. Download `Demli.zip` from [Releases](https://github.com/AxelABC00/demli/releases), unzip it and move Demli to Applications.
+
+The app is not notarized by Apple, so the first launch is blocked. Open **System Settings → Privacy & Security**, scroll down and press **Open Anyway**. Or build it yourself, which needs only Apple's command line tools:
+
+```bash
+git clone https://github.com/AxelABC00/demli && cd demli && mac/build.sh && open build/Demli.app
+```
+
+## Using it
+
+- Carry the tray by its metal. Pull the handle at the lower right, or pinch, to resize it.
+- The minus button folds the tray to the one glass that needs you most. Click the glass, or press ⌥⌘D, to open it again.
+- Right-click the tray, or use the cup in the menu bar, for the rest: above other windows or on the desktop like a widget, copper, brass or silver, spoon sound, a notice ten minutes before a session goes cold, pouring out idle sessions, and the day's bill.
+- "Show sample sessions" fills the tray with made-up ones.
+
+## Privacy
+
+Demli reads the files Claude Code keeps in `~/.claude` and shows them. It has no server, makes no network requests and sends nothing anywhere. It never writes to those files. The only thing it can do to a session is end it, and only when you pour it out or turn on pouring out idle ones.
+
+## How it knows
+
+A session's state comes from its registry file. Warmth comes from the last model call in its transcript: the time of the call, and whether its cache was written for one hour or five minutes. The level is the size of that call's prompt against the context window, or against `autoCompactWindow` if you set one. These files are internal to Claude Code and may change.
+
+The tray is three.js: hammered copper, bent light through glass, and tea that absorbs light by its depth. Tests run with `npm test`.
+
+MIT. Third-party files are listed in [THIRD-PARTY.md](THIRD-PARTY.md). Not affiliated with Anthropic.

@@ -1,0 +1,80 @@
+// Turns what Claude Code leaves on disk into glasses of tea. Pure functions: the Mac app and the Claude Code pane share them.
+const HOUR = 3600e3, FIVE = 300e3;
+
+/** What one line of a transcript says about the prompt cache, or null. */
+export function usageOf(line) {
+  if (!line.includes('"usage"') || !line.includes('"assistant"')) return null;
+  let d; try { d = JSON.parse(line); } catch { return null; }
+  const u = d.message?.usage, at = Date.parse(d.timestamp);
+  if (d.type !== 'assistant' || d.isSidechain || !u || !at || d.message.model === '<synthetic>') return null;
+  const wrote = u.cache_creation_input_tokens ?? 0, hour = u.cache_creation?.ephemeral_1h_input_tokens ?? 0;
+  return { id: d.message.id, at, tokens: (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + wrote, wrote, read: u.cache_read_input_tokens ?? 0, ttl: wrote ? (hour ? HOUR : FIVE) : 0, model: d.message.model ?? '' };
+}
+
+/** The newest call in a transcript's tail. A call that only read the cache does not name its lifetime, so an older one is asked. */
+export function lastUsage(tail) {
+  const lines = tail.split('\n'); let last = null;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const u = usageOf(lines[i]); if (!u) continue;
+    last ??= u; if (u.ttl) return { ...last, ttl: u.ttl };
+  }
+  return last && { ...last, ttl: HOUR };
+}
+
+export const windowOf = (model, tokens, set) => set || (tokens <= 2e5 && /haiku/.test(model) ? 2e5 : 1e6);
+
+/** One session file + its transcript tail → one glass. */
+export function glass({ session: s, tail = '', agents = 0, now, window }) {
+  const u = lastUsage(tail), age = u ? now - u.at : 0;
+  const state = s.status === 'waiting' ? 'asking' : s.status === 'busy' || agents > 0 ? 'working' : 'done';
+  return {
+    id: s.sessionId, pid: s.pid, name: (s.name || s.cwd?.split('/').pop() || 'Claude').trim(), state, why: s.status === 'waiting' ? String(s.waitingFor ?? '') : '',
+    since: s.statusUpdatedAt ?? s.startedAt ?? now, started: s.startedAt ?? 0, agents, tokens: u?.tokens ?? 0,
+    heat: u ? Math.max(0, Math.min(1, 1 - age / u.ttl)) : 1, coldAt: u ? u.at + u.ttl : 0,
+    room: u ? Math.max(0.03, 1 - u.tokens / windowOf(u.model, u.tokens, window)) : 1, host: s.hostSessionId ?? '',
+  };
+}
+
+const rank = (g) => (g.state === 'asking' ? 0 : g.state === 'working' ? 1 : g.heat > 0 ? 2 : 3);
+/** The glasses that fit on the tray, most pressing first in line, but kept in a steady order so they do not jump around. */
+export function serve(all, max = 6) {
+  const list = [...all].sort((a, b) => rank(a) - rank(b) || (rank(a) === 2 ? a.coldAt - b.coldAt : b.since - a.since));
+  return { shown: list.slice(0, max).sort((a, b) => a.started - b.started || (a.id < b.id ? -1 : 1)), hidden: Math.max(0, list.length - max) };
+}
+
+const TEXT = {
+  tr: { asks: 'Seni bekliyor', works: 'Çalışıyor', cools: (m) => `${m} dk sonra soğur`, cold: 'Soğudu', fresh: 'Taze', helpers: (n) => `${n} yardımcı`, again: (t) => `Devam edersen ${t} jeton baştan okunur`, room: (p) => `%${p} yer kaldı`, k: ' bin', m: ' milyon', open: 'Aç', pour: 'Dök', keep: 'Vazgeç', sure: 'Sohbet durur. Yazışma silinmez, sonra kaldığın yerden açarsın.', busy: 'Hâlâ çalışıyor, işi yarım kalır. Yazışma silinmez.', empty: 'Tepsi boş', emptyHow: 'Claude Code’da bir sohbet aç, çayı gelir.', more: (n) => `ve ${n} sohbet daha`, fold: 'Tek bardağa küçült', size: 'Boyunu değiştirmek için çek', soon: 'birazdan soğuyacak', failed: 'Dökülemedi' },
+  en: { asks: 'Waiting for you', works: 'Working', cools: (m) => `Goes cold in ${m} min`, cold: 'Gone cold', fresh: 'Fresh', helpers: (n) => `${n} helper${n > 1 ? 's' : ''}`, again: (t) => `Continuing re-reads ${t} tokens`, room: (p) => `${p}% room left`, k: 'K', m: 'M', open: 'Open', pour: 'Pour out', keep: 'Keep', sure: 'Stops the session. The conversation is kept, you can resume it later.', busy: 'Still working, its task will be cut short. The conversation is kept.', empty: 'The tray is empty', emptyHow: 'Start a Claude Code session and its tea arrives.', more: (n) => `and ${n} more`, fold: 'Fold to one glass', size: 'Drag to resize', soon: 'is about to go cold', failed: 'Could not pour it out' },
+};
+export const words = (lang) => TEXT[lang] ?? TEXT.en;
+export const short = (n, w) => (n >= 1e6 ? (n / 1e6).toFixed(1).replace('.', w.m === 'M' ? '.' : ',') + w.m : n >= 1e3 ? Math.round(n / 1e3) + w.k : String(n));
+
+/** The two lines a person reads: what it is doing, and what that costs. */
+export function say(g, w, now) {
+  const minutes = Math.max(1, Math.round((g.coldAt - now) / 60e3)), cold = g.coldAt > 0 && g.heat <= 0;
+  const line = g.state === 'asking' ? w.asks : g.state === 'working' ? w.works + (g.agents ? ` · ${w.helpers(g.agents)}` : '') : cold ? w.cold : g.coldAt ? w.cools(minutes) : w.fresh;
+  const more = [g.state === 'asking' && g.why, g.state !== 'done' && g.coldAt && !cold && g.state !== 'working' && w.cools(minutes), cold ? w.again(short(g.tokens, w)) : w.room(Math.round(g.room * 100))].filter(Boolean);
+  return { line, more };
+}
+
+/** Splits what collect.sh prints: one block per live session. */
+export function blocks(out) {
+  return out.split('\u001e').slice(1).flatMap((b) => {
+    const [head, agents, ...tail] = b.split('\u001f');
+    try { return [{ session: JSON.parse(head), agents: Number(agents) || 0, tail: tail.join('') }]; } catch { return []; }
+  });
+}
+
+/** The day's bill from usage rows of every session: [{session, name, at, tokens, wrote, read, ttl}] sorted by time. */
+export function bill(rows) {
+  const by = new Map(), seen = new Set();
+  for (const r of rows) {
+    if (r.id && seen.has(r.id)) continue; seen.add(r.id);
+    const b = by.get(r.session) ?? { name: r.name, calls: 0, cold: 0, again: 0, last: null }; by.set(r.session, b);
+    // Cold means: longer than the cache lives, and the prompt was in fact written again instead of read.
+    if (b.last && r.at - b.last.at > (b.last.ttl || HOUR) && r.wrote > r.read) { b.cold++; b.again += r.wrote; }
+    b.calls++; b.last = { at: r.at, ttl: r.ttl || b.last?.ttl };
+  }
+  const list = [...by.values()].map(({ last, ...b }) => b).sort((a, b) => b.calls - a.calls);
+  return { list, cold: list.reduce((s, b) => s + b.cold, 0), again: list.reduce((s, b) => s + b.again, 0) };
+}
