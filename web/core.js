@@ -11,26 +11,40 @@ export function usageOf(line) {
   return { id: d.message.id, at, tokens: (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + wrote, wrote, read: u.cache_read_input_tokens ?? 0, ttl: wrote ? (hour ? HOUR : FIVE) : 0, model: d.message.model ?? '' };
 }
 
+/** When the request behind a reply was sent: the time of the line the model was answering (what the person wrote, or a tool's result). The cache's life is counted from there, not from the reply. */
+function askedAt(lines, i, u) {
+  for (let j = i - 1; j >= 0; j--) {
+    const l = lines[j]; if (l.includes('"usage"') && l.includes(`"${u.id}"`)) continue; if (!l.includes('"type":"user"')) { if (usageOf(l)) return 0; continue; }
+    let d; try { d = JSON.parse(l); } catch { return 0; } const at = Date.parse(d.timestamp);
+    // A line from long before the reply is not its request (a retry, a resumed session): the reply's own time is the safe guess then.
+    return d.type === 'user' && !d.isSidechain && at <= u.at && u.at - at < 20 * 60e3 ? at : 0;
+  }
+  return 0;
+}
+
 /** The newest call in a transcript's tail. A call that only read the cache does not name its lifetime, so an older one is asked. */
 export function lastUsage(tail) {
   const lines = tail.split('\n'); let last = null;
   for (let i = lines.length - 1; i >= 0; i--) {
     const u = usageOf(lines[i]); if (!u) continue;
-    last ??= u; if (u.ttl) return { ...last, ttl: u.ttl };
+    last ??= { ...u, from: askedAt(lines, i, u) || u.at }; if (u.ttl) return { ...last, ttl: u.ttl };
   }
   return last && { ...last, ttl: HOUR };
 }
 
-export const windowOf = (model, tokens, set) => set || (tokens <= 2e5 && /haiku/.test(model) ? 2e5 : 1e6);
+// Context windows as Anthropic's model table lists them (platform.claude.com/docs/en/about-claude/models/overview, read 30 Dec 2026): 200K for Haiku 4.5, Opus 4 to 4.5, Sonnet 4 and 4.5 and the Claude 3 models; 1M for everything from 4.6 on.
+const SMALL = /claude-3|haiku-4|(opus|sonnet)-4(-[0-5])?(-20\d{6}|@|$)/;
+/** A prompt past 200K proves the large window. A model not named above is taken for a newer one, and those have all been 1M: guessing small would show a nearly full glass that is not. */
+export const windowOf = (model, tokens, set) => set || (tokens <= 2e5 && SMALL.test(model) ? 2e5 : 1e6);
 
 /** One session file + its transcript tail → one glass. */
 export function glass({ session: s, tail = '', agents = 0, now, window }) {
-  const u = lastUsage(tail), age = u ? now - u.at : 0;
+  const u = lastUsage(tail), age = u ? now - u.from : 0;
   const state = s.status === 'waiting' ? 'asking' : s.status === 'busy' || agents > 0 ? 'working' : 'done';
   return {
     id: s.sessionId, pid: s.pid, name: (s.name || s.cwd?.split('/').pop() || 'Claude').trim(), state, why: s.status === 'waiting' ? String(s.waitingFor ?? '') : '',
     since: s.statusUpdatedAt ?? s.startedAt ?? now, started: s.startedAt ?? 0, agents, tokens: u?.tokens ?? 0,
-    heat: u ? Math.max(0, Math.min(1, 1 - age / u.ttl)) : 1, coldAt: u ? u.at + u.ttl : 0,
+    heat: u ? Math.max(0, Math.min(1, 1 - age / u.ttl)) : 1, coldAt: u ? u.from + u.ttl : 0,
     room: u ? Math.max(0.03, 1 - u.tokens / windowOf(u.model, u.tokens, window)) : 1, host: s.hostSessionId ?? '',
   };
 }

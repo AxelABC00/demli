@@ -1,5 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert/strict';
-import { usageOf, lastUsage, glass, serve, say, words, blocks, bill, short, without } from '../web/core.js';
+import { usageOf, lastUsage, glass, serve, say, words, blocks, bill, short, without, windowOf } from '../web/core.js';
 const NOW = Date.parse('2026-12-28T12:00:00Z'), MIN = 60e3;
 const call = (ago, { read = 0, wrote = 0, hour = true, id = 'm' + ago, model = 'claude-opus-5-6', ...rest } = {}) => JSON.stringify({ type: 'assistant', timestamp: new Date(NOW - ago * MIN).toISOString(), message: { id, model, usage: { input_tokens: 10, cache_read_input_tokens: read, cache_creation_input_tokens: wrote, cache_creation: { ephemeral_1h_input_tokens: hour ? wrote : 0, ephemeral_5m_input_tokens: hour ? 0 : wrote } } }, ...rest });
 const session = (o) => ({ pid: 1, sessionId: 'a', name: 'Pricing page', status: 'idle', startedAt: 1, statusUpdatedAt: NOW - MIN, ...o });
@@ -37,4 +37,20 @@ test('a poured glass stays off the tray until its session is gone, and returns i
   assert.equal(ids([{ id: 'b' }], 5000), 'b'); assert.equal(poured.size, 0);
   assert.equal(ids([{ id: 'a' }, { id: 'b' }], 6000), 'a,b');
   poured.set('a', 7000); assert.equal(ids([{ id: 'a' }], 28000), 'a');
+});
+
+test('the context window follows the model, and a prompt past 200K proves a large one', () => {
+  for (const m of ['claude-haiku-4-5-20251001', 'claude-opus-4-5-20251101', 'claude-sonnet-4-5-20250929', 'claude-opus-4-1-20250805', 'claude-sonnet-4-20250514', 'claude-3-7-sonnet-20250219']) assert.equal(windowOf(m, 1000), 2e5, m);
+  for (const m of ['claude-fable-5-2', 'claude-opus-5-6', 'claude-opus-4-6', 'claude-sonnet-4-6', 'claude-sonnet-5', 'claude-haiku-5-5', 'claude-opus-4-8']) assert.equal(windowOf(m, 1000), 1e6, m);
+  assert.equal(windowOf('claude-sonnet-4-5-20250929', 250000), 1e6); assert.equal(windowOf('claude-haiku-4-5', 1000, 400000), 400000);
+  // A name this file has never seen is most likely a newer model, and every model since 4.6 came with the large window.
+  assert.equal(windowOf('claude-next-9', 1000), 1e6); assert.equal(windowOf('', 1000), 1e6);
+});
+test('warmth runs from the start of the request, not from its reply', () => {
+  const asked = (ago, o) => JSON.stringify({ type: 'user', timestamp: new Date(NOW - ago * MIN).toISOString(), message: { role: 'user', content: 'x' }, ...o });
+  const g = glass({ session: session(), tail: [call(40, { read: 500 }), asked(19), call(15, { read: 90000, wrote: 9990, id: 'a' }), call(15, { read: 90000, wrote: 9990, id: 'a' })].join('\n'), now: NOW });
+  assert.equal(g.coldAt, NOW + 41 * MIN); assert.equal(say(g, words('en'), NOW).line, 'Goes cold in 41 min');
+  // Nothing before the reply, a side conversation's line, or a line too far back to be its request: the reply's own time, as before.
+  for (const tail of [call(15, { wrote: 10 }), [asked(19, { isSidechain: true }), call(15, { wrote: 10 })].join('\n'), [asked(50), call(15, { wrote: 10 })].join('\n'), [asked(19), call(17, { id: 'other' }), call(15, { wrote: 10 })].join('\n')]) assert.equal(glass({ session: session(), tail, now: NOW }).coldAt, NOW + 45 * MIN);
+  assert.equal(glass({ session: session(), tail: [asked(7), call(4, { wrote: 10, hour: false })].join('\n'), now: NOW }).heat, 0);
 });

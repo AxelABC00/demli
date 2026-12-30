@@ -60,8 +60,8 @@ final class Sessions {
         var text = ""
         for want: UInt64 in [400_000, 6_000_000] {
             try? h.seek(toOffset: size > want ? size - want : 0)
-            let lines = (try? h.readToEnd()).map { Self.usage(in: $0) } ?? []
-            text = lines.suffix(4).joined(separator: "\n")
+            let lines = (try? h.readToEnd()).map { Self.usage(in: $0, asked: true) } ?? []
+            text = lines.suffix(8).joined(separator: "\n")
             if !text.isEmpty || size <= want { break }
         }
         tails[id] = (size, date, text)
@@ -69,15 +69,26 @@ final class Sessions {
     }
 
     /// Lines that hold a model call's usage, cut down to that: what was said in the conversation is dropped here.
-    static func usage(in data: Data) -> [String] {
-        let mark = Data("\"usage\"".utf8)
-        return data.split(separator: 10).compactMap { line in
-            guard line.range(of: mark) != nil, let o = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any], o["type"] as? String == "assistant", let m = o["message"] as? [String: Any], let u = m["usage"] as? [String: Any] else { return nil }
+    /// With `asked`, each call is preceded by the time of the line it answered (and nothing else of that line): the cache's life runs from the request, not the reply.
+    static func usage(in data: Data, asked: Bool = false) -> [String] {
+        let mark = Data("\"usage\"".utf8), user = Data("\"type\":\"user\"".utf8)
+        var out: [String] = [], before: Data.SubSequence?, last = ""
+        for line in data.split(separator: 10) {
+            guard line.range(of: mark) != nil, let o = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any], o["type"] as? String == "assistant", let m = o["message"] as? [String: Any], let u = m["usage"] as? [String: Any] else {
+                if asked, line.range(of: user) != nil { before = line }
+                continue
+            }
+            // Only the line right before a new reply is opened, so a long tool result costs nothing unless it is that line.
+            if asked, let b = before, m["id"] as? String != last, let q = try? JSONSerialization.jsonObject(with: Data(b)) as? [String: Any], q["type"] as? String == "user", q["isSidechain"] as? Bool != true, let at = q["timestamp"] as? String {
+                out.append("{\"type\":\"user\",\"timestamp\":\"\(at.filter { $0.isNumber || "-:.TZ+".contains($0) })\"}")
+            }
+            before = nil; last = m["id"] as? String ?? ""
             var slim: [String: Any] = ["input_tokens": u["input_tokens"] ?? 0, "cache_read_input_tokens": u["cache_read_input_tokens"] ?? 0, "cache_creation_input_tokens": u["cache_creation_input_tokens"] ?? 0]
             slim["cache_creation"] = u["cache_creation"]
             let small: [String: Any] = ["type": "assistant", "timestamp": o["timestamp"] ?? "", "isSidechain": o["isSidechain"] ?? false, "message": ["id": m["id"] ?? "", "model": m["model"] ?? "", "usage": slim]]
-            return (try? JSONSerialization.data(withJSONObject: small)).flatMap { String(data: $0, encoding: .utf8) }
+            if let t = (try? JSONSerialization.data(withJSONObject: small)).flatMap({ String(data: $0, encoding: .utf8) }) { out.append(t) }
         }
+        return out
     }
 
     /// Every model call made since midnight, by session.
