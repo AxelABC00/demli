@@ -1,5 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert/strict';
-import { usageOf, lastUsage, glass, serve, say, words, blocks, bill, short, without, windowOf, ledger } from '../web/core.js';
+import { usageOf, lastUsage, glass, serve, say, words, blocks, bill, short, without, windowOf, ledger, waited } from '../web/core.js';
 const NOW = Date.parse('2026-12-28T12:00:00Z'), MIN = 60e3;
 const call = (ago, { read = 0, wrote = 0, hour = true, id = 'm' + ago, model = 'claude-opus-5-6', ...rest } = {}) => JSON.stringify({ type: 'assistant', timestamp: new Date(NOW - ago * MIN).toISOString(), message: { id, model, usage: { input_tokens: 10, cache_read_input_tokens: read, cache_creation_input_tokens: wrote, cache_creation: { ephemeral_1h_input_tokens: hour ? wrote : 0, ephemeral_5m_input_tokens: hour ? 0 : wrote } } }, ...rest });
 const session = (o) => ({ pid: 1, sessionId: 'a', name: 'Pricing page', status: 'idle', startedAt: 1, statusUpdatedAt: NOW - MIN, ...o });
@@ -73,4 +73,13 @@ test('the week’s ledger has a line for each day, newest first, empty days too'
   const l = ledger([r(day(0, 9)), r(day(0, 10), { session: 'b' }), r(day(0, 11), { side: true }), r(day(1, 23, 50)), r(day(1, 8)), r(day(1, 12), { wrote: 7000, read: 0 }), { session: 'a', at: day(1, 13), compact: true }, r(day(6, 0, 1)), r(day(7, 23, 59)), r(day(-1, 1))], now);
   assert.equal(l.length, 7); assert.deepEqual(l.map((d) => d.day), [0, 1, 2, 3, 4, 5, 6].map((b) => day(b, 0)));
   assert.deepEqual(l.map((d) => [d.glasses, d.calls, d.side, d.cold, d.compact]), [[2, 2, 1, 0, 0], [1, 3, 0, 1, 1], [0, 0, 0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0, 0, 0], [1, 1, 0, 0, 0]]);
+});
+test('a session that has waited over a minute is told once per wait', () => {
+  const told = new Map(), g = (id, state, since) => ({ id, state, since }), ids = (all, now) => waited(all, told, now).map((x) => x.id).join();
+  assert.equal(ids([g('a', 'asking', NOW - 59e3), g('b', 'working', NOW - 9 * MIN), g('c', 'done', NOW - 9 * MIN)], NOW), '');
+  assert.equal(ids([g('a', 'asking', NOW - 59e3)], NOW + 2e3), 'a'); assert.equal(ids([g('a', 'asking', NOW - 59e3)], NOW + 9e3), '');
+  // Answered and asking again is a new wait; a finished session is never one.
+  assert.equal(ids([g('a', 'working', NOW + 10e3)], NOW + 11e3), ''); assert.equal(ids([g('a', 'asking', NOW + 20e3)], NOW + 70e3), ''); assert.equal(ids([g('a', 'asking', NOW + 20e3)], NOW + 81e3), 'a');
+  assert.equal(ids([g('a', 'done', NOW + 90e3)], NOW + 5 * MIN), ''); assert.equal(ids([], NOW + 6 * MIN), ''); assert.equal(told.size, 0);
+  assert.equal(waited([g('a', 'asking', NOW)], new Map(), NOW + 5 * MIN, 10 * MIN).length, 0);
 });

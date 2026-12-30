@@ -85,7 +85,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, WKScriptMessag
     var place: Place { Place(rawValue: d.string(forKey: "place") ?? "") ?? .above }
 
     func applicationDidFinishLaunching(_ n: Notification) {
-        d.register(defaults: ["sound": true, "width": 440.0, "tray": "copper", "warn": false, "autopour": 0])
+        d.register(defaults: ["sound": true, "width": 440.0, "tray": "copper", "warn": false, "ask": false, "autopour": 0])
         demo = CommandLine.arguments.contains("--demo")
         let c = WKWebViewConfiguration(); c.setURLSchemeHandler(Files(), forURLScheme: "demli"); c.mediaTypesRequiringUserActionForPlayback = []; c.websiteDataStore = .nonPersistent(); c.preferences.clearLessOften()
         c.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "demli")
@@ -170,7 +170,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, WKScriptMessag
 
     func load() {
         var u = URLComponents(string: "demli://app/app.html")!
-        u.queryItems = ["lang": turkish ? "tr" : "en", "tray": d.string(forKey: "tray")!, "sound": d.bool(forKey: "sound") ? "1" : "0", "warn": d.bool(forKey: "warn") ? "1" : "0"].map { URLQueryItem(name: $0, value: $1) } + (demo ? [URLQueryItem(name: "demo", value: "1")] : [])
+        u.queryItems = ["lang": turkish ? "tr" : "en", "tray": d.string(forKey: "tray")!, "sound": d.bool(forKey: "sound") ? "1" : "0", "warn": d.bool(forKey: "warn") ? "1" : "0", "ask": d.bool(forKey: "ask") ? "1" : "0"].map { URLQueryItem(name: $0, value: $1) } + (demo ? [URLQueryItem(name: "demo", value: "1")] : [])
         ready = false; web.load(URLRequest(url: u.url!))
     }
     func js(_ s: String) { if ready { web.evaluateJavaScript(s) } }
@@ -249,6 +249,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, WKScriptMessag
         add(t("Kaşık sesi", "Spoon sound"), on: d.bool(forKey: "sound")) { [self] in let v = !d.bool(forKey: "sound"); d.set(v, forKey: "sound"); js("demli.set({sound:\(v)})") }
         add(t("Soğumadan 10 dakika önce haber ver", "Tell me 10 minutes before one goes cold"), on: d.bool(forKey: "warn")) { [self] in
             let v = !d.bool(forKey: "warn"); d.set(v, forKey: "warn"); js("demli.set({warn:\(v)})"); if v { UNUserNotificationCenter.current().requestAuthorization(options: [.alert]) { _, _ in } }
+        }
+        add(t("Beni 1 dakikadan uzun bekleyen sohbeti haber ver", "Tell me when a session has waited over a minute"), on: d.bool(forKey: "ask")) { [self] in
+            let v = !d.bool(forKey: "ask"); d.set(v, forKey: "ask"); js("demli.set({ask:\(v)})"); if v { UNUserNotificationCenter.current().requestAuthorization(options: [.alert]) { _, _ in } }
         }
         let a = sub(t("Boşta kalan bardağı kendin dök", "Pour out idle glasses by yourself")); for (h, v) in [(0, t("Hiçbir zaman", "Never")), (3, t("3 saat sonra", "After 3 hours")), (8, t("8 saat sonra", "After 8 hours")), (24, t("Bir gün sonra", "After a day"))] { add(v, on: d.integer(forKey: "autopour") == h, to: a) { [self] in d.set(h, forKey: "autopour"); if h > 0 { UNUserNotificationCenter.current().requestAuthorization(options: [.alert]) { _, _ in } } } }
         m.addItem(.separator())

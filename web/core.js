@@ -105,8 +105,18 @@ export function ledger(rows, now, days = 7, dayOf = (at) => new Date(at).setHour
   return out;
 }
 
+/** The sessions that have now waited for an answer longer than `after`. Each wait is told once: `told` remembers it by when it began, and forgets it when the session moves on. */
+export function waited(all, told, now, after = 60e3) {
+  const asking = all.filter((g) => g.state === 'asking'); for (const id of told.keys()) if (!asking.some((g) => g.id === id)) told.delete(id);
+  return asking.filter((g) => now - g.since >= after && told.get(g.id) !== g.since && told.set(g.id, g.since));
+}
+
 /** A poured session takes a moment to end and is still listed meanwhile: leave it out until it is gone, or until it clearly did not end. */
 export function without(list, poured, now, wait = 20e3) {
   for (const [id, at] of poured) if (now - at > wait || !list.some((g) => g.id === id)) poured.delete(id);
   return list.filter((g) => !poured.has(g.id));
 }
+
+// What the notices say. Apart from TEXT: the pane never shows these.
+const NOTES = { tr: { waited: 'Bir dakikadır seni bekliyor.' }, en: { waited: 'Has been waiting for you for a minute.' } };
+export const notes = (lang) => NOTES[lang] ?? NOTES.en;
