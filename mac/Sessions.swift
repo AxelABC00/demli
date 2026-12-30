@@ -144,16 +144,17 @@ final class Sessions {
         return kill(s.pid, SIGTERM) == 0 ? nil : String(cString: strerror(errno))
     }
 
-    /// Brings the session to the front: in the Claude app by its link, in a terminal by the window it lives in.
+    /// Brings the session to the front: in the Claude app by its link, in a terminal by the tab it lives in.
     func open(_ id: String) {
         guard let s = found[id] else { return }
         if s.host.hasPrefix("local_"), s.host.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" }), let u = URL(string: "claude://claude.ai/epitaxy/\(s.host)") { NSWorkspace.shared.open(u); return }
         var pid = s.pid
         for _ in 0..<20 {
-            if let a = NSRunningApplication(processIdentifier: pid), a.activationPolicy == .regular { a.activate(); return }
+            if let a = NSRunningApplication(processIdentifier: pid), a.activationPolicy == .regular { Terminal.show(a, s.pid); return }
             guard let k = Self.info(pid), k.kp_eproc.e_ppid > 1 else { break }
             pid = k.kp_eproc.e_ppid
         }
+        if let a = Terminal.owner(pid) { Terminal.show(a, s.pid); return }
         NSPasteboard.general.clearContents(); NSPasteboard.general.setString("claude --resume \(id)", forType: .string)
     }
 }

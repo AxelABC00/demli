@@ -298,5 +298,11 @@ if CommandLine.arguments.contains("--print") || CommandLine.arguments.contains("
     print(String(data: try! JSONSerialization.data(withJSONObject: o, options: [.prettyPrinted, .sortedKeys]), encoding: .utf8)!); exit(0)
 }
 if let i = CommandLine.arguments.firstIndex(of: "--pour"), CommandLine.arguments.count > i + 1 { let s = Sessions(base: home); _ = s.read(); let why = s.pour(CommandLine.arguments[i + 1]); print(why ?? "poured"); exit(why == nil ? 0 : 1) }
+// `Demli --open <session>` does what clicking a glass does, for checking.
+if let i = CommandLine.arguments.firstIndex(of: "--open"), CommandLine.arguments.count > i + 1 {
+    let s = Sessions(base: home); _ = s.read(); s.open(CommandLine.arguments[i + 1])
+    Terminal.settled { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { exit(0) } }
+    RunLoop.main.run(until: Date() + 90); exit(1)
+}
 let app = NSApplication.shared, delegate = App()
 app.delegate = delegate; app.setActivationPolicy(.accessory); app.run()
