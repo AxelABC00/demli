@@ -7,4 +7,6 @@ export function demo(lang, at = Date.now(), n = 4) {
     g('5', tr ? 'Müşteri panosu tasarımı' : 'Customer dashboard design', 'working', 60, 0.9, 1, 40000), g('6', tr ? 'Yayın notları' : 'Release notes', 'done', 22, 0.64, 0, 88000),
   ].slice(0, n);
 }
-export const demoBill = (lang) => ({ list: (lang === 'tr' ? [['Ödeme sayfası', 214], ['Veri tabanı taşıma', 131], ['Test onarımı', 88], ['Eski rapor', 40]] : [['Checkout page', 214], ['Database move', 131], ['Fix the tests', 88], ['Old report', 40]]).map(([name, calls]) => ({ name, calls })), cold: 2, again: 443000 });
+export const demoBill = (lang) => ({ list: (lang === 'tr' ? [['Ödeme sayfası', 214, 61], ['Veri tabanı taşıma', 131, 0], ['Test onarımı', 88, 12], ['Eski rapor', 40, 0]] : [['Checkout page', 214, 61], ['Database move', 131, 0], ['Fix the tests', 88, 12], ['Old report', 40, 0]]).map(([name, calls, side]) => ({ name, calls, side })), calls: 473, side: 73, cold: 2, again: 443000, compact: 1 });
+/** The week before the made-up day, today first, in the shape `ledger` gives. */
+export const demoWeek = (at = Date.now()) => [[4, 473, 73, 2], [6, 612, 140, 3], [3, 208, 0, 0], [0, 0, 0, 0], [1, 57, 9, 1], [5, 391, 66, 0], [7, 804, 212, 4]].map(([glasses, calls, side, cold], i) => ({ day: new Date(at).setHours(-24 * i, 0, 0, 0), glasses, calls, side, cold, compact: 0 }));

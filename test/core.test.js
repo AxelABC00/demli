@@ -1,5 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert/strict';
-import { usageOf, lastUsage, glass, serve, say, words, blocks, bill, short, without, windowOf } from '../web/core.js';
+import { usageOf, lastUsage, glass, serve, say, words, blocks, bill, short, without, windowOf, ledger } from '../web/core.js';
 const NOW = Date.parse('2026-12-28T12:00:00Z'), MIN = 60e3;
 const call = (ago, { read = 0, wrote = 0, hour = true, id = 'm' + ago, model = 'claude-opus-5-6', ...rest } = {}) => JSON.stringify({ type: 'assistant', timestamp: new Date(NOW - ago * MIN).toISOString(), message: { id, model, usage: { input_tokens: 10, cache_read_input_tokens: read, cache_creation_input_tokens: wrote, cache_creation: { ephemeral_1h_input_tokens: hour ? wrote : 0, ephemeral_5m_input_tokens: hour ? 0 : wrote } } }, ...rest });
 const session = (o) => ({ pid: 1, sessionId: 'a', name: 'Pricing page', status: 'idle', startedAt: 1, statusUpdatedAt: NOW - MIN, ...o });
@@ -53,4 +53,24 @@ test('warmth runs from the start of the request, not from its reply', () => {
   // Nothing before the reply, a side conversation's line, or a line too far back to be its request: the reply's own time, as before.
   for (const tail of [call(15, { wrote: 10 }), [asked(19, { isSidechain: true }), call(15, { wrote: 10 })].join('\n'), [asked(50), call(15, { wrote: 10 })].join('\n'), [asked(19), call(17, { id: 'other' }), call(15, { wrote: 10 })].join('\n')]) assert.equal(glass({ session: session(), tail, now: NOW }).coldAt, NOW + 45 * MIN);
   assert.equal(glass({ session: session(), tail: [asked(7), call(4, { wrote: 10, hour: false })].join('\n'), now: NOW }).heat, 0);
+});
+
+test('helpers’ sips are counted apart and never warm or cool the glass', () => {
+  const r = (at, o) => ({ session: 'a', name: 'A', id: 'r' + at + (o?.side ? 's' : ''), at: at * MIN, wrote: 10, read: 1000, ttl: 60 * MIN, ...o });
+  // The helper's call at 90 does not keep the main cache alive: the call at 100 still finds it cold.
+  const b = bill([r(0), r(90, { side: true, wrote: 9000, read: 0 }), r(90, { side: true, wrote: 9000, read: 0 }), r(100, { wrote: 5000, read: 0 }), r(101, { side: true }), r(500, { session: 'b', name: 'B', side: true })]);
+  assert.deepEqual(b.list.map((x) => [x.name, x.calls, x.side]), [['A', 2, 2], ['B', 0, 1]]); assert.equal(b.cold, 1); assert.equal(b.again, 5000); assert.equal(b.calls, 2); assert.equal(b.side, 3);
+  // A helper's long silence is not a cold glass either.
+  assert.equal(bill([r(0, { side: true }), r(200, { side: true, wrote: 5000, read: 0 })]).cold, 0);
+});
+test('the bill counts the times a full conversation was squeezed on its own', () => {
+  const b = bill([{ session: 'a', name: 'A', id: '1', at: 1, wrote: 0, read: 5, ttl: 0 }, { session: 'a', at: 2, compact: true }, { session: 'c', at: 3, compact: true }]);
+  assert.equal(b.compact, 2); assert.equal(b.list.length, 1); assert.equal(b.list[0].calls, 1); assert.equal(bill([]).compact, 0);
+});
+test('the week’s ledger has a line for each day, newest first, empty days too', () => {
+  const day = (back, h, m = 0) => new Date(2026, 11, 28 - back, h, m).getTime(), now = day(0, 15);
+  const r = (at, o) => ({ session: 'a', name: 'A', id: 'w' + at + (o?.side ? 's' : ''), at, wrote: 10, read: 1000, ttl: 60 * MIN, ...o });
+  const l = ledger([r(day(0, 9)), r(day(0, 10), { session: 'b' }), r(day(0, 11), { side: true }), r(day(1, 23, 50)), r(day(1, 8)), r(day(1, 12), { wrote: 7000, read: 0 }), { session: 'a', at: day(1, 13), compact: true }, r(day(6, 0, 1)), r(day(7, 23, 59)), r(day(-1, 1))], now);
+  assert.equal(l.length, 7); assert.deepEqual(l.map((d) => d.day), [0, 1, 2, 3, 4, 5, 6].map((b) => day(b, 0)));
+  assert.deepEqual(l.map((d) => [d.glasses, d.calls, d.side, d.cold, d.compact]), [[2, 2, 1, 0, 0], [1, 3, 0, 1, 1], [0, 0, 0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0, 0, 0], [1, 1, 0, 0, 0]]);
 });

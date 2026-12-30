@@ -79,18 +79,30 @@ export function blocks(out) {
   });
 }
 
-/** The day's bill from usage rows of every session: [{session, name, at, tokens, wrote, read, ttl}] sorted by time. */
+/** The day's bill from rows of every session, sorted by time: model calls {session, name, id, at, wrote, read, ttl}, helpers' calls (side: true) and compactions (compact: true). */
 export function bill(rows) {
-  const by = new Map(), seen = new Set();
+  const by = new Map(), seen = new Set(); let compact = 0;
   for (const r of rows) {
+    if (r.compact) { compact++; continue; }
     if (r.id && seen.has(r.id)) continue; seen.add(r.id);
-    const b = by.get(r.session) ?? { name: r.name, calls: 0, cold: 0, again: 0, last: null }; by.set(r.session, b);
+    const b = by.get(r.session) ?? { name: r.name, calls: 0, side: 0, cold: 0, again: 0, last: null }; by.set(r.session, b);
+    // A helper keeps a cache of its own: its calls neither warm the glass nor show that it went cold.
+    if (r.side) { b.side++; continue; }
     // Cold means: longer than the cache lives, and the prompt was in fact written again instead of read.
     if (b.last && r.at - b.last.at > (b.last.ttl || HOUR) && r.wrote > r.read) { b.cold++; b.again += r.wrote; }
     b.calls++; b.last = { at: r.at, ttl: r.ttl || b.last?.ttl };
   }
-  const list = [...by.values()].map(({ last, ...b }) => b).sort((a, b) => b.calls - a.calls);
-  return { list, cold: list.reduce((s, b) => s + b.cold, 0), again: list.reduce((s, b) => s + b.again, 0) };
+  const list = [...by.values()].map(({ last, ...b }) => b).sort((a, b) => b.calls - a.calls || b.side - a.side), sum = (k) => list.reduce((s, b) => s + b[k], 0);
+  return { list, calls: sum('calls'), side: sum('side'), cold: sum('cold'), again: sum('again'), compact };
+}
+
+/** The last days' bills in one line each, today first: [{day, glasses, calls, side, cold, compact}]. A day is the person's own, midnight to midnight. */
+export function ledger(rows, now, days = 7, dayOf = (at) => new Date(at).setHours(0, 0, 0, 0)) {
+  const by = new Map(), out = [];
+  for (const r of [...rows].sort((a, b) => a.at - b.at)) { const d = dayOf(r.at); by.get(d)?.push(r) ?? by.set(d, [r]); }
+  // Noon of the day before is always inside that day, also when a day has 23 or 25 hours.
+  for (let day = dayOf(now); out.length < days; day = dayOf(day - 12 * HOUR)) { const { list, calls, side, cold, compact } = bill(by.get(day) ?? []); out.push({ day, glasses: list.length, calls, side, cold, compact }); }
+  return out;
 }
 
 /** A poured session takes a moment to end and is still listed meanwhile: leave it out until it is gone, or until it clearly did not end. */

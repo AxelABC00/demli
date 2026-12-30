@@ -108,13 +108,32 @@ export async function mount(root, { lang = 'en', tray = 'copper', sound = true, 
     fold(on) { if (on === folded) return; closeMenu(); closeBill(); folded = on; root.classList.toggle('folded', on); scene.fold(on); size(); api.show(listed); },
     pause(p) { paused = p; if (!p) { before = performance.now(); wake(); } },
     bill(b, tr = w === words('tr')) {
-      closeMenu(); closeBill(); bill = root.appendChild(el('section', 'bill')); const top = b.list.slice(0, 6), rest = b.list.length - top.length, calls = b.list.reduce((s, x) => s + x.calls, 0), dl = el('dl');
-      for (const x of top) { const d = dl.appendChild(el('div')); d.append(el('dt', '', x.name), el('dd', '', tr ? `${x.calls} yudum` : `${x.calls} sips`)); }
-      if (rest > 0) { const d = dl.appendChild(el('div')); d.append(el('dt', '', tr ? `${rest} bardak daha` : `${rest} more glasses`), el('dd', '', '')); }
-      bill.append(el('h2', '', tr ? 'Adisyon' : 'The bill'), el('time', '', new Date(clock()).toLocaleDateString(tr ? 'tr-TR' : 'en-GB', { day: 'numeric', month: 'long', year: 'numeric' })), dl,
-        el('p', '', b.list.length ? (tr ? `Bugün ${b.list.length} bardak, ${calls} yudum (model çağrısı). ` : `${b.list.length} glasses and ${calls} sips (model calls) today. `) + (b.cold ? (tr ? `${b.cold} kez çay soğudu, ${short(b.again, w)} jeton yeniden demlendi.` : `Tea went cold ${b.cold} times, ${short(b.again, w)} tokens were brewed again.`) : (tr ? 'Hiç çay soğumadı.' : 'Nothing went cold.')) : (tr ? 'Bugün henüz çay içilmedi.' : 'No tea yet today.')));
-      const x = bill.appendChild(el('button', '', tr ? 'Kapat' : 'Close')); x.onclick = closeBill; x.focus({ preventScroll: true }); wake();
+      closeMenu(); closeBill(); bill = root.appendChild(el('section', 'bill')); const box = bill, calls = b.calls ?? b.list.reduce((s, x) => s + x.calls, 0), dl = el('dl'), day = el('div'), nav = el('nav'), head = el('header'), fits = () => box.scrollHeight <= box.clientHeight + 1;
+      const rows = (n) => {
+        dl.replaceChildren(); const rest = b.list.length - n;
+        for (const x of b.list.slice(0, n)) { const d = dl.appendChild(el('div')); d.append(el('dt', '', x.name), el('dd', '', (tr ? `${x.calls} yudum` : `${x.calls} sips`) + (x.side ? (tr ? ` · yardımcılar ${x.side}` : ` · helpers ${x.side}`) : ''))); }
+        if (rest > 0) { const d = dl.appendChild(el('div')); d.append(el('dt', '', tr ? `${rest} bardak daha` : `${rest} more glasses`), el('dd', '', '')); }
+      };
+      // As many glasses as the paper holds without scrolling; the rest are one line.
+      const fit = () => { let n = Math.min(6, b.list.length); do rows(n); while (!fits() && --n > 0); };
+      const said = !b.list.length ? [tr ? 'Bugün henüz çay içilmedi.' : 'No tea yet today.'] : [
+        (tr ? `Bugün ${b.list.length} bardak, ${calls} yudum (model çağrısı)` : `${b.list.length} glasses and ${calls} sips (model calls) today`) + (b.side ? (tr ? `; yardımcılar ${b.side} yudum daha aldı. ` : `; helpers took ${b.side} more. `) : '. ')
+          + (b.cold ? (tr ? `${b.cold} kez çay soğudu, ${short(b.again, w)} jeton yeniden demlendi.` : `Tea went cold ${b.cold} times, ${short(b.again, w)} tokens were brewed again.`) : (tr ? 'Hiç çay soğumadı.' : 'Nothing went cold.')),
+        b.compact > 0 && (tr ? `Dolan sohbet ${b.compact} kez kendiliğinden sıkıştırıldı.` : (b.compact === 1 ? 'One conversation filled up and was compacted.' : `${b.compact} times a conversation filled up and was compacted.`))];
+      head.append(el('h2', '', tr ? 'Adisyon' : 'The bill'), nav); day.append(dl, ...said.filter(Boolean).map((t) => el('p', '', t)));
+      box.append(head, el('time', '', new Date(clock()).toLocaleDateString(tr ? 'tr-TR' : 'en-GB', { day: 'numeric', month: 'long', year: 'numeric' })), day);
+      const x = box.appendChild(el('button', '', tr ? 'Kapat' : 'Close')); x.onclick = closeBill; x.focus({ preventScroll: true }); fit(); wake();
+      /** The week arrives after the day: under it where the paper is long enough, behind a small switch where it is not. */
+      box.week = (days) => {
+        if (box.querySelector('table')) return; const t = el('table'), names = tr ? ['', 'Bardak', 'Yudum', 'Yardımcı', 'Soğuyan'] : ['', 'Glasses', 'Sips', 'Helpers', 'Cold'];
+        t.appendChild(el('tr')).append(...names.map((n) => el('th', '', n)));
+        days.forEach((d, i) => { const name = i ? new Date(d.day).toLocaleDateString(tr ? 'tr-TR' : 'en-GB', { weekday: 'short', day: 'numeric', month: 'short' }) : tr ? 'Bugün' : 'Today'; t.appendChild(el('tr')).append(el('td', '', name), ...[d.glasses, d.calls, d.side, d.cold].map((n) => el('td', n ? '' : 'none', n ? n.toLocaleString(tr ? 'tr-TR' : 'en-GB') : '–'))); });
+        x.before(t); rows(Math.min(6, b.list.length)); if (fits()) return wake();
+        const tabs = [tr ? 'Bugün' : 'Today', tr ? 'Hafta' : 'Week'].map((n) => nav.appendChild(el('button', '', n))), turn = (week) => { day.hidden = week; t.hidden = !week; tabs.forEach((k, i) => k.setAttribute('aria-pressed', String(!!i === week))); if (!week) fit(); wake(); };
+        tabs.forEach((k, i) => { k.onclick = () => turn(!!i); }); turn(false);
+      };
     },
+    week(days) { bill?.week(days); },
     point, carried() { carried = true; }, tip, openMenu, closeMenu, clink, scene, wake,
   };
   return api;

@@ -179,6 +179,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, WKScriptMessag
     func webView(_ w: WKWebView, decidePolicyFor a: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) { decisionHandler(a.request.url?.scheme == "demli" ? .allow : .cancel) }
 
     private var poured: Set<String> = []
+    private let books = DispatchQueue(label: "demli.week", qos: .userInitiated)
     func tick() {
         guard ready, !busy else { return }
         busy = true
@@ -237,6 +238,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, WKScriptMessag
         add(t("Bugünün adisyonu", "Today’s bill")) { [self] in
             fold(false); panel.orderFrontRegardless()
             DispatchQueue.global(qos: .userInitiated).async { [self] in let r = json(demo ? [] : sessions.today()); DispatchQueue.main.async { [self] in js("demli.bill(\(r))") } }
+            // The week is far more to read than the day: the bill opens without it, and its past days are read one caller at a time so that they are read once.
+            books.async { [self] in let r = json(demo ? [] : sessions.week()); DispatchQueue.main.async { [self] in js("demli.week(\(r))") } }
         }
         m.addItem(.separator())
         let p = sub(t("Yeri", "Where it sits"))
@@ -292,9 +295,9 @@ final class Item: NSMenuItem {
     @objc func go() { run() }
 }
 
-// `Demli --print` shows what the tray would read, for checking and for the tests.
-if CommandLine.arguments.contains("--print") || CommandLine.arguments.contains("--today") {
-    let s = Sessions(base: home), o: Any = CommandLine.arguments.contains("--today") ? s.today() : s.read()
+// `Demli --print` shows what the tray would read, `--today` and `--week` what the bill would (the week without today), for checking and for the tests.
+if let mode = ["--print", "--today", "--week"].first(where: CommandLine.arguments.contains) {
+    let s = Sessions(base: home), o: Any = mode == "--today" ? s.today() : mode == "--week" ? s.week() : s.read()
     print(String(data: try! JSONSerialization.data(withJSONObject: o, options: [.prettyPrinted, .sortedKeys]), encoding: .utf8)!); exit(0)
 }
 if let i = CommandLine.arguments.firstIndex(of: "--pour"), CommandLine.arguments.count > i + 1 { let s = Sessions(base: home); _ = s.read(); let why = s.pour(CommandLine.arguments[i + 1]); print(why ?? "poured"); exit(why == nil ? 0 : 1) }

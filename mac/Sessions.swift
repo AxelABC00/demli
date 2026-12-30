@@ -93,24 +93,8 @@ final class Sessions {
 
     /// Every model call made since midnight, by session.
     func today() -> [[String: Any]] {
-        let midnight = Calendar.current.startOfDay(for: Date()), fm = FileManager.default, iso = ISO8601DateFormatter(); iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        var rows: [[String: Any]] = []
-        for p in (try? fm.contentsOfDirectory(at: base.appendingPathComponent("projects"), includingPropertiesForKeys: nil)) ?? [] {
-            for f in (try? fm.contentsOfDirectory(at: p, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [] where f.pathExtension == "jsonl" {
-                guard let d = try? f.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate, d > midnight, let data = try? Data(contentsOf: f, options: .mappedIfSafe) else { continue }
-                let id = f.deletingPathExtension().lastPathComponent
-                autoreleasepool {
-                    let name = Self.title(data) ?? found[id].map { URL(fileURLWithPath: $0.cwd).lastPathComponent } ?? String(id.prefix(8))
-                    for line in Self.usage(in: data) {
-                        guard let o = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any], o["isSidechain"] as? Bool != true, let at = iso.date(from: o["timestamp"] as? String ?? ""), at >= midnight,
-                              let m = o["message"] as? [String: Any], let u = m["usage"] as? [String: Any] else { continue }
-                        let wrote = u["cache_creation_input_tokens"] as? Int ?? 0, hour = (u["cache_creation"] as? [String: Any])?["ephemeral_1h_input_tokens"] as? Int ?? 0
-                        rows.append(["session": id, "name": name, "id": m["id"] ?? "", "at": at.timeIntervalSince1970 * 1000, "wrote": wrote, "read": u["cache_read_input_tokens"] ?? 0, "ttl": wrote == 0 ? 0 : hour > 0 ? 3_600_000 : 300_000])
-                    }
-                }
-            }
-        }
-        return rows.sorted { ($0["at"] as? Double ?? 0) < ($1["at"] as? Double ?? 0) }
+        let midnight = Calendar.current.startOfDay(for: Date())
+        return rows(from: midnight, to: .distantFuture, named: true)
     }
 
     private static func title(_ data: Data) -> String? {
@@ -120,6 +104,101 @@ final class Sessions {
             if let o = try? JSONSerialization.jsonObject(with: Data(data[a..<b])) as? [String: Any], let t = (o["customTitle"] ?? o["aiTitle"]) as? String, !t.isEmpty { return t }
         }
         return nil
+    }
+
+    // MARK: The bill
+
+    private var days: [Date: [[String: Any]]] = [:]
+
+    /// The six days before today. A day that is over does not change, so it is read once and kept while the app runs.
+    func week() -> [[String: Any]] {
+        let cal = Calendar.current, today = cal.startOfDay(for: Date()), want = (1...6).compactMap { cal.date(byAdding: .day, value: -$0, to: today) }
+        days = days.filter { want.contains($0.key) }
+        if let first = want.filter({ days[$0] == nil }).min() {
+            let got = Dictionary(grouping: rows(from: first, to: today, named: false)) { cal.startOfDay(for: Date(timeIntervalSince1970: ($0["at"] as? Double ?? 0) / 1000)) }
+            for d in want where days[d] == nil { days[d] = got[d] ?? [] }
+        }
+        return want.reversed().flatMap { days[$0] ?? [] }
+    }
+
+    /// Model calls, helpers' calls (`side`) and compactions the session did on its own (`compact`) between two moments, by session and sorted by time.
+    private func rows(from: Date, to: Date, named: Bool) -> [[String: Any]] {
+        let fm = FileManager.default, keys: [URLResourceKey] = [.contentModificationDateKey, .isDirectoryKey]
+        var rows: [[String: Any]] = []
+        func fresh(_ f: URL) -> Bool { ((try? f.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast) >= from }
+        for p in (try? fm.contentsOfDirectory(at: base.appendingPathComponent("projects"), includingPropertiesForKeys: nil)) ?? [] {
+            for f in (try? fm.contentsOfDirectory(at: p, includingPropertiesForKeys: keys)) ?? [] {
+                // A session's helpers write next to it, in a folder that carries its name.
+                let own = f.pathExtension == "jsonl", id = f.deletingPathExtension().lastPathComponent
+                let files = own ? [f] : ((try? fm.contentsOfDirectory(at: f.appendingPathComponent("subagents"), includingPropertiesForKeys: keys)) ?? []).filter { $0.pathExtension == "jsonl" }
+                var name: String?
+                for file in files where fresh(file) {
+                    // One file at a time, mapped and let go again: a week of transcripts is far larger than what is kept of it.
+                    autoreleasepool {
+                        guard let data = try? Data(contentsOf: file, options: .alwaysMapped) else { return }
+                        if named, name == nil { name = (own ? Self.title(data) : (try? Data(contentsOf: p.appendingPathComponent(id + ".jsonl"), options: .alwaysMapped)).flatMap(Self.title)) ?? found[id].map { URL(fileURLWithPath: $0.cwd).lastPathComponent } ?? String(id.prefix(8)) }
+                        Self.calls(in: data, from: from, to: to) { var r = $0; r["session"] = id; if named { r["name"] = name }; if !own, r["compact"] == nil { r["side"] = true }; if own || r["compact"] == nil { rows.append(r) } }
+                    }
+                }
+            }
+        }
+        return rows.sorted { ($0["at"] as? Double ?? 0) < ($1["at"] as? Double ?? 0) }
+    }
+
+    /// A few bytes to look for in many. Most of a transcript is skipped a mark's length at a time, which the system's own search does not do: it took most of the week's reading time.
+    private struct Mark {
+        let bytes: [UInt8], skip: [Int]
+        init(_ s: String) { let b = Array(s.utf8); var k = [Int](repeating: b.count, count: 256); for (i, c) in b.dropLast().enumerated() { k[Int(c)] = b.count - 1 - i }; bytes = b; skip = k }
+        func isIn(_ p: UnsafeRawPointer, _ n: Int) -> Bool {
+            let m = bytes.count, end = bytes[m - 1]; var i = m - 1
+            return skip.withUnsafeBufferPointer { skip in
+                while i < n { let c = p.load(fromByteOffset: i, as: UInt8.self); if c == end, memcmp(p + (i - m + 1), bytes, m) == 0 { return true }; i += skip[Int(c)] }
+                return false
+            }
+        }
+    }
+
+    /// "2026-12-30T09:15:02.123Z" in milliseconds. Read by hand: the system's reader of such dates took a third of the week's reading time.
+    private static func moment(_ s: String) -> Double? {
+        let b = Array(s.utf8); guard b.count >= 20, b.count <= 30, b[4] == 45, b[7] == 45, b[10] == 84, b[13] == 58, b[16] == 58, b.last == 90 else { return nil }
+        func n(_ a: Int, _ z: Int) -> Int? { var v = 0; for c in b[a..<z] { guard c >= 48, c <= 57 else { return nil }; v = v * 10 + Int(c) - 48 }; return v }
+        guard let y = n(0, 4), let mo = n(5, 7), let d = n(8, 10), let h = n(11, 13), let mi = n(14, 16), let sec = n(17, 19), mo >= 1, mo <= 12 else { return nil }
+        var ms = 0.0; if b.count > 21 { guard b[19] == 46, let f = n(20, b.count - 1) else { return nil }; ms = Double(f) / pow(10, Double(b.count - 24)) }
+        // Days since 1970 from a calendar date (the civil-date arithmetic everyone uses; no leap seconds, as in these stamps).
+        let yy = mo <= 2 ? y - 1 : y, era = yy / 400, yoe = yy - era * 400, doy = (153 * (mo > 2 ? mo - 3 : mo + 9) + 2) / 5 + d - 1, days = era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468
+        return Double(((days * 24 + h) * 60 + mi) * 60 + sec) * 1000 + ms.rounded()
+    }
+
+    /// Walks a transcript line by line without copying it. Only a line whose bytes hold one of the marks is opened as JSON, and only its numbers leave: nothing that was said.
+    private static func calls(in data: Data, from: Date, to: Date, _ found: ([String: Any]) -> Void) {
+        let usage = Mark("\"usage\""), reply = Mark("\"type\":\"assistant\""), squeeze = Mark("\"subtype\":\"compact_boundary\"")
+        var last = ""
+        data.withUnsafeBytes { (all: UnsafeRawBufferPointer) in
+            guard let start = all.baseAddress else { return }
+            var at = start; let end = start + all.count
+            while at < end {
+                let n = at.distance(to: end), stop = memchr(at, 10, n).map { UnsafeRawPointer($0) } ?? end, len = at.distance(to: stop)
+                if usage.isIn(at, len) && reply.isIn(at, len) || squeeze.isIn(at, len) {
+                    autoreleasepool {
+                        let line = Data(bytesNoCopy: UnsafeMutableRawPointer(mutating: at), count: len, deallocator: .none)
+                        guard let o = try? JSONSerialization.jsonObject(with: line) as? [String: Any], let ms = moment(o["timestamp"] as? String ?? ""), ms >= from.timeIntervalSince1970 * 1000, ms < to.timeIntervalSince1970 * 1000 else { return }
+                        if o["type"] as? String == "system", o["subtype"] as? String == "compact_boundary" {
+                            // One the person asked for is their own doing, not something that happened to the session.
+                            if (o["compactMetadata"] as? [String: Any])?["trigger"] as? String != "manual" { found(["at": ms, "compact": true]) }
+                            return
+                        }
+                        guard o["type"] as? String == "assistant", let m = o["message"] as? [String: Any], let u = m["usage"] as? [String: Any], m["model"] as? String != "<synthetic>" else { return }
+                        // A reply is written in several lines that repeat its usage: one call, counted once.
+                        let id = m["id"] as? String ?? ""; if !id.isEmpty, id == last { return }; last = id
+                        let wrote = u["cache_creation_input_tokens"] as? Int ?? 0, hour = (u["cache_creation"] as? [String: Any])?["ephemeral_1h_input_tokens"] as? Int ?? 0
+                        var r: [String: Any] = ["id": id, "at": ms, "wrote": wrote, "read": u["cache_read_input_tokens"] as? Int ?? 0, "ttl": wrote == 0 ? 0 : hour > 0 ? 3_600_000 : 300_000]
+                        if o["isSidechain"] as? Bool == true { r["side"] = true }
+                        found(r)
+                    }
+                }
+                at = stop < end ? stop + 1 : end
+            }
+        }
     }
 
     // MARK: Processes
