@@ -7,14 +7,15 @@ const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls)
 
 export async function mount(root, { lang = 'en', tray = 'copper', sound = true, light = './assets/light.hdr', open, pour, onLayout, ratio, look, drag, onFold } = {}) {
   root.classList.add('tray'); const canvas = root.appendChild(el('canvas')); canvas.setAttribute('role', 'img');
-  const scene = new Tray(canvas, { ratio, look }); await scene.load(light); scene.setTray(tray);
+  const steam = root.appendChild(el('canvas', 'steam')), scene = new Tray(canvas, { ratio, look, steam }); await scene.load(light); scene.setTray(tray);
   const still = matchMedia('(prefers-reduced-motion: reduce)');
-  let w = words(lang), shown = [], hidden = 0, clock = () => Date.now(), menu = null, bill = null, raf = 0, before = 0, slow = 0, paused = false, first = true, leaving = new Set(), poured = new Map(), listed = [], time = 0, hot = 0;
+  let w = words(lang), shown = [], hidden = 0, clock = () => Date.now(), menu = null, bill = null, raf = 0, timer = 0, before = 0, slow = 0, paused = false, first = true, leaving = new Set(), poured = new Map(), listed = [], time = 0, hot = 0;
   let was = '';
   const tags = new Map(), empty = root.appendChild(el('div', 'empty')), more = root.appendChild(el('div', 'more')); empty.hidden = more.hidden = true; let folded = false, all = [];
   const put = root.appendChild(el('button', 'fold')), badge = root.appendChild(el('span', 'badge')); put.hidden = !onFold; badge.hidden = true; put.setAttribute('aria-label', w.fold); put.title = w.fold; put.onclick = (e) => { e.stopPropagation(); onFold(true); };
   const rim = root.insertBefore(document.createElementNS('http://www.w3.org/2000/svg', 'svg'), empty); rim.setAttribute('class', 'rim'); rim.append(document.createElementNS('http://www.w3.org/2000/svg', 'ellipse')); let near = null;
-  const size = () => { const r = root.getBoundingClientRect(); if (r.width && r.height) { scene.size(r.width, r.height); root.classList.toggle('small', r.width < 620); root.classList.toggle('tiny', r.width < 400); wake(); } };
+  // A canvas goes blank when its size changes, and this is called after the frame was drawn: without drawing again here the tray flickers while it is pulled.
+  const size = () => { const r = root.getBoundingClientRect(); if (r.width && r.height) { scene.size(r.width, r.height); root.classList.toggle('small', r.width < 620); root.classList.toggle('tiny', r.width < 400); wake(); if (scene.glasses.size) { scene.draw(time, 0); place(); } } };
 
   function closeMenu(focus) { if (!menu) return; const id = menu.id; menu.box.remove(); menu = null; scene.hover(null); if (focus) tags.get(id)?.focus(); wake(); }
   function openMenu(id) {
@@ -71,12 +72,14 @@ export async function mount(root, { lang = 'en', tray = 'copper', sound = true, 
   }
 
   function frame(t) {
-    raf = 0; if (paused) return; const gap = t - before, want = slow >= 1 || (t > hot && !scene.busy) ? 66 : 32; if (gap < want - 4) { raf = requestAnimationFrame(frame); return; } before = t;
+    raf = 0; if (paused) return; const gap = t - before; before = t;
     const dt = Math.min(0.1, gap / 1000); time += still.matches ? 0 : dt; const alive = scene.draw(time, still.matches ? 5 : dt); if (scene.moving || hot > t) place();
     // Steam alone needs fewer frames than a turning spoon.
-    slow = shown.some((g) => g.state !== 'done') || leaving.size || menu ? 0 : Math.min(1, slow + dt / 3); if (still.matches && !menu && !leaving.size) return; if (alive || slow < 1) raf = requestAnimationFrame(frame);
+    slow = shown.some((g) => g.state !== 'done') || leaving.size || menu ? 0 : Math.min(1, slow + dt / 3); if (still.matches && !menu && !leaving.size) return; if (alive || slow < 1) next(t < hot || scene.quick || (scene.busy && root.clientWidth > 640) ? 33 : 66);
   }
-  const wake = () => { slow = 0; hot = performance.now() + 1500; if (!raf && !paused) raf = requestAnimationFrame(frame); };
+  /** The next frame, no sooner than needed: asking the screen for every frame and skipping most of them costs almost as much as drawing. */
+  function next(ms) { if (raf || paused) return; raf = -1; timer = setTimeout(() => { raf = requestAnimationFrame(frame); }, ms - 3); }
+  const wake = () => { slow = 0; hot = performance.now() + 1500; if (raf < 0) { clearTimeout(timer); raf = 0; } if (!raf && !paused) raf = requestAnimationFrame(frame); };
 
   new ResizeObserver(size).observe(root); size();
 

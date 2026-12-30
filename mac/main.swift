@@ -26,20 +26,30 @@ final class TrayPanel: NSPanel {
     override func constrainFrameRect(_ r: NSRect, to s: NSScreen?) -> NSRect { r }
     var isLabel: (NSPoint) -> Bool = { _ in false }, isGrip: (NSPoint) -> Bool = { _ in false }, resized: (CGFloat) -> Void = { _ in }, moved: () -> Void = {}, carried: () -> Void = {}
     private var grab: (mouse: NSPoint, origin: NSPoint)?, sizing: (mouse: NSPoint, frame: NSRect)?, dragging = false
-    /// Grows from the middle, so the edge stays under the hand.
-    private func resize(_ f: NSRect, by: CGFloat, anchor: CGFloat) {
+    private var pinch: (frame: NSRect, width: CGFloat)?
+    /// Grows from the middle, so the edge stays under the hand, but never further off the screen than it already was.
+    private func resize(_ f: NSRect, to: CGFloat) {
         guard f.width > 200 else { return }
-        let w = min(1200, max(280, f.width + by)).rounded(), h = (w * 0.74).rounded()
-        setFrame(NSRect(x: f.minX - (w - f.width) * anchor, y: f.maxY - h + (h - f.height) * anchor, width: w, height: h), display: true)
+        let s = (screen ?? NSScreen.main)?.visibleFrame.union(f) ?? f, w = min(1200, s.width, s.height / 0.74, max(280, to)).rounded(), h = (w * 0.74).rounded()
+        setFrame(NSRect(x: min(max(f.midX - w / 2, s.minX), s.maxX - w), y: min(max(f.midY - h / 2, s.minY), s.maxY - h), width: w, height: h), display: true)
     }
-    var held: Bool { grab != nil || sizing != nil }
+    /// The same place on the screen at another size: a tray in a corner stays in that corner, one in the middle stays in the middle.
+    func placed(_ w: CGFloat, _ h: CGFloat) -> NSRect {
+        let f = frame, s = (screen ?? NSScreen.main)?.visibleFrame ?? f, part = { (at: CGFloat, room: CGFloat) -> CGFloat in room > 1 ? min(1, max(0, at / room)) : 0.5 }
+        return NSRect(x: f.minX - (w - f.width) * part(f.minX - s.minX, s.width - f.width), y: f.minY - (h - f.height) * part(f.minY - s.minY, s.height - f.height), width: w, height: h)
+    }
+    var held: Bool { grab != nil || sizing != nil || pinch != nil }
     /// The tray is carried by its metal and its glasses. A press that does not travel stays a click for the page.
     override func sendEvent(_ e: NSEvent) {
         let p = convertPoint(toScreen: e.locationInWindow)
         switch e.type {
-        case .magnify: resize(frame, by: frame.width * e.magnification, anchor: 0.5); if e.phase == .ended { resized(frame.width) }; return
+        case .magnify:
+            // Added up apart from the window, whose size is whole points: a slow pinch is made of steps smaller than one.
+            guard frame.width > 200 else { return }
+            var q = pinch ?? (frame, frame.width); q.width = min(1200, max(280, q.width * (1 + e.magnification))); pinch = q; resize(q.frame, to: q.width)
+            if !e.phase.isDisjoint(with: [.ended, .cancelled]) { pinch = nil; resized(frame.width) }; return
         case .leftMouseDown where isGrip(e.locationInWindow): sizing = (p, frame); return
-        case .leftMouseDragged where sizing != nil: let s = sizing!; let c = NSPoint(x: s.frame.midX, y: s.frame.midY), a = hypot(s.mouse.x - c.x, s.mouse.y - c.y), b = hypot(p.x - c.x, p.y - c.y); resize(s.frame, by: s.frame.width * (b / max(a, 1) - 1), anchor: 0.5); return
+        case .leftMouseDragged where sizing != nil: let s = sizing!; let c = NSPoint(x: s.frame.midX, y: s.frame.midY), a = hypot(s.mouse.x - c.x, s.mouse.y - c.y), b = hypot(p.x - c.x, p.y - c.y); resize(s.frame, to: s.frame.width * b / max(a, 1)); return
         case .leftMouseUp where sizing != nil: sizing = nil; resized(frame.width); return
         case .leftMouseDown: grab = isLabel(e.locationInWindow) ? nil : (p, frame.origin); dragging = false
         case .leftMouseDragged:
@@ -55,6 +65,17 @@ final class TrayPanel: NSPanel {
 /// Takes the first click even when another app is in front, which is always the case for a tray on the side.
 final class TrayView: WKWebView { override func acceptsFirstMouse(for e: NSEvent?) -> Bool { true } }
 
+extension WKPreferences {
+    /// WebKit clears its memory in the pause after every drawn frame. For a page that draws all day that costs more than the drawing; without this it clears when memory fills up, as it always did.
+    func clearLessOften() {
+        let list = NSSelectorFromString("_features"), set = NSSelectorFromString("_setEnabled:forFeature:")
+        guard WKPreferences.responds(to: list), responds(to: set), let all = (WKPreferences.self as AnyObject).perform(list)?.takeUnretainedValue() as? [NSObject],
+              let f = all.first(where: { $0.responds(to: NSSelectorFromString("key")) && $0.value(forKey: "key") as? String == "OpportunisticSweepingAndGarbageCollectionEnabled" }) else { return }
+        typealias Set = @convention(c) (AnyObject, Selector, Bool, AnyObject) -> Void
+        unsafeBitCast(method(for: set), to: Set.self)(self, set, false, f)
+    }
+}
+
 final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, WKScriptMessageHandlerWithReply, WKNavigationDelegate, UNUserNotificationCenterDelegate {
     enum Place: String { case above, normal, desktop }
     /// A trial run keeps its own settings, so checking a build never moves the tray someone is using.
@@ -66,7 +87,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, WKScriptMessag
     func applicationDidFinishLaunching(_ n: Notification) {
         d.register(defaults: ["sound": true, "width": 440.0, "tray": "copper", "warn": false, "autopour": 0])
         demo = CommandLine.arguments.contains("--demo")
-        let c = WKWebViewConfiguration(); c.setURLSchemeHandler(Files(), forURLScheme: "demli"); c.mediaTypesRequiringUserActionForPlayback = []; c.websiteDataStore = .nonPersistent()
+        let c = WKWebViewConfiguration(); c.setURLSchemeHandler(Files(), forURLScheme: "demli"); c.mediaTypesRequiringUserActionForPlayback = []; c.websiteDataStore = .nonPersistent(); c.preferences.clearLessOften()
         c.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "demli")
         web = TrayView(frame: .zero, configuration: c); web.setValue(false, forKey: "drawsBackground"); web.navigationDelegate = self
         panel = TrayPanel(contentRect: frame(), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -110,13 +131,15 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, WKScriptMessag
         if !NSScreen.screens.contains(where: { $0.visibleFrame.insetBy(dx: 40, dy: 40).intersects(f) }), let s = NSScreen.main?.visibleFrame { f.origin = NSPoint(x: s.maxX - f.width - 16, y: s.minY + 8) }
         panel.setFrame(f, display: true)
     }
-    /// Folding keeps the corner nearest the screen's edge where it is, so the glass stays put when the tray opens again.
+    /// Window and page change size one after the other: the page is out of sight for those few frames instead of being seen squeezed.
     func fold(_ on: Bool) {
         guard on != folded else { panel.orderFrontRegardless(); return }
-        let old = panel.frame, s = (panel.screen ?? NSScreen.main)?.visibleFrame ?? .zero; d.set(on, forKey: "folded")
-        var f = frame(); f.origin = NSPoint(x: old.midX > s.midX ? old.maxX - f.width : old.minX, y: old.midY > s.midY ? old.maxY - f.height : old.minY)
-        d.set([Double(f.origin.x), Double(f.origin.y)], forKey: "origin"); panel.setFrame(f, display: true); js("demli.fold(\(on))"); panel.orderFrontRegardless(); rest()
+        let full = d.double(forKey: "width"), f = on ? panel.placed(116, 132) : panel.placed(full, (full * 0.74).rounded()); d.set(on, forKey: "folded")
+        d.set([Double(f.origin.x), Double(f.origin.y)], forKey: "origin"); web.alphaValue = 0; panel.setFrame(f, display: true); panel.orderFrontRegardless(); rest()
+        func show() { web.alphaValue = 1 }; DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { show() }
+        if ready { web.callAsyncJavaScript("demli.fold(on); await Promise.race([new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))), new Promise((r) => setTimeout(r, 200))])", arguments: ["on": on], in: nil, in: .page) { _ in show() } }
     }
+    func enlarge(_ w: Double) { fold(false); d.set(w, forKey: "width"); let f = panel.placed(w, (w * 0.74).rounded()); panel.setFrame(f, display: true); panel.moved() }
     /// The shortcut: a tray lying behind other windows comes forward for a while, one in sight folds or opens.
     func call() {
         guard !panel.occlusionState.contains(.visible) else { fold(!folded); return }
@@ -218,7 +241,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, WKScriptMessag
         m.addItem(.separator())
         let p = sub(t("Yeri", "Where it sits"))
         for (k, v) in [(Place.above, t("Her şeyin üstünde", "Above everything")), (.normal, t("Normal pencere gibi", "Like a normal window")), (.desktop, t("Masaüstünde, widget gibi", "On the desktop, like a widget"))] { add(v, on: place == k, to: p) { [self] in d.set(k.rawValue, forKey: "place"); settle(); panel.orderFrontRegardless() } }
-        let s = sub(t("Boyu", "Size")); let names = ["small": t("Küçük", "Small"), "medium": t("Orta", "Medium"), "large": t("Büyük", "Large"), "huge": t("Çok büyük", "Extra large")]; for (k, v) in sizes { add(names[k]!, on: d.double(forKey: "width") == v, to: s) { [self] in fold(false); d.set(v, forKey: "width"); settle() } }
+        let s = sub(t("Boyu", "Size")); let names = ["small": t("Küçük", "Small"), "medium": t("Orta", "Medium"), "large": t("Büyük", "Large"), "huge": t("Çok büyük", "Extra large")]; for (k, v) in sizes { add(names[k]!, on: d.double(forKey: "width") == v, to: s) { [self] in enlarge(v) } }
         let y = sub(t("Tepsi", "Tray")); for (k, v) in [("copper", t("Bakır", "Copper")), ("brass", t("Pirinç", "Brass")), ("silver", t("Gümüş", "Silver"))] { add(v, on: d.string(forKey: "tray") == k, to: y) { [self] in d.set(k, forKey: "tray"); js("demli.set({tray:'\(k)'})") } }
         add(t("Kaşık sesi", "Spoon sound"), on: d.bool(forKey: "sound")) { [self] in let v = !d.bool(forKey: "sound"); d.set(v, forKey: "sound"); js("demli.set({sound:\(v)})") }
         add(t("Soğumadan 10 dakika önce haber ver", "Tell me 10 minutes before one goes cold"), on: d.bool(forKey: "warn")) { [self] in
@@ -239,9 +262,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, WKScriptMessag
         send(.leftMouseDown, at); for _ in 0..<10 { at.x -= 6; at.y += 3; send(.leftMouseDragged, at); at.x += 6; at.y -= 3 }; send(.leftMouseUp, at)
         web.evaluateJavaScript("document.querySelector('.menu') ? 'menu opened' : 'no menu'") { r, _ in print("after drag:", r ?? "?") }
         print("drag", Int(panel.frame.origin.x - start.x), Int(panel.frame.origin.y - start.y)); panel.setFrameOrigin(start); d.set(saved, forKey: "origin")
-        let w0 = d.double(forKey: "width"), mid = panel.frame.midX; at = NSPoint(x: s[0] + s[2] * 0.5, y: h - s[1] - s[3] * 0.866 + 2); send(.leftMouseDown, at)
+        let v = panel.screen!.visibleFrame; panel.setFrameOrigin(NSPoint(x: v.midX - 200, y: v.midY - 200)); let w0 = d.double(forKey: "width"), mid = panel.frame.midX; at = NSPoint(x: s[0] + s[2] * 0.5, y: h - s[1] - s[3] * 0.866 + 2); send(.leftMouseDown, at)
         send(.leftMouseDragged, NSPoint(x: at.x + 30, y: at.y - 30)); send(.leftMouseUp, at); print("resize", Int(panel.frame.width - CGFloat(w0)), "centre kept", abs(panel.frame.midX - mid) < 2); d.set(w0, forKey: "width"); panel.setFrameOrigin(start); d.set([Double(start.x), Double(start.y)], forKey: "origin"); settle()
-        let b = panel.frame; fold(true); let c = panel.frame; fold(false); print("fold", Int(c.width), Int(c.height), "back", panel.frame == b); panel.setFrameOrigin(start); d.set(saved, forKey: "origin")
+        let b = panel.frame; fold(true); let c = panel.frame; fold(false); print("fold", Int(c.width), Int(c.height), "back", hypot(panel.frame.minX - b.minX, panel.frame.minY - b.minY) < 1.5 && panel.frame.size == b.size)
+        for (x, y) in [(v.minX, v.minY), (v.maxX - b.width, v.minY), (v.minX, v.maxY - b.height), (v.maxX - b.width, v.maxY - b.height)] { panel.setFrame(NSRect(x: x, y: y, width: b.width, height: b.height), display: true); enlarge(860); let big = v.insetBy(dx: -1, dy: -1).contains(panel.frame); enlarge(w0); print("corner", big ? "inside" : "OUTSIDE", hypot(panel.frame.minX - x, panel.frame.minY - y) < 1.5 ? "back" : "MOVED") }
+         panel.setFrameOrigin(start); d.set(saved, forKey: "origin")
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [self] in web.evaluateJavaScript("(()=>{const a=demli.api.scene.anchor('3').top;return [a[0],a[1]+40]})()") { [self] r, _ in
             let p = r as! [Double], q = NSPoint(x: p[0], y: Double(h) - p[1]); send(.leftMouseDown, q); send(.leftMouseUp, q)
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [self] in web.evaluateJavaScript("document.querySelector('.menu')?.innerText ?? 'no menu'") { r, _ in print("click", (r as? String ?? "?").replacingOccurrences(of: "\n", with: " | ")); exit(0) } }

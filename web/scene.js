@@ -12,7 +12,7 @@ const LAYOUT = {
   5: { r: 18.6, p: [[-11.4, -2.4], [-5.6, 7.2], [0, -7.6], [5.6, 7.2], [11.4, -2.4]] },
   6: { r: 20.4, p: [[-13.2, 0.6], [-7.6, 9.4], [-4.4, -8.6], [2, 4], [6.6, -9.4], [12.4, 2.4]] },
 };
-const RIM = 8.1;
+const RIM = 8.1, STIR = 2.8, KNOCK = 3.6; // radians a second; seconds from one knocking to the next
 const PROFILE = new T.CatmullRomCurve3([[1.72, 0.62], [2.3, 1.12], [2.6, 2.15], [2.36, 3.5], [1.94, 4.75], [1.95, 5.75], [2.28, 6.95], [2.7, RIM]].map(([x, y]) => new T.Vector3(x, y, 0))).getPoints(80);
 const radius = (y) => { const i = Math.max(1, PROFILE.findIndex((p) => p.y >= y)); const a = PROFILE[i - 1], b = PROFILE[i]; return y >= RIM ? 2.7 : a.x + (b.x - a.x) * (y - a.y) / (b.y - a.y); };
 const WALL = 0.13, FLOOR = 0.78, N = 32;
@@ -91,7 +91,7 @@ void main(){
   #include <colorspace_fragment>
 }`;
 const STEAM_FRAG = `
-precision highp float; varying vec2 u; uniform float time, amount, seed;
+precision highp float; varying vec2 u; uniform float time; varying float amount, seed;
 float h(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
 float n(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f); return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x),f.y); }
 float fbm(vec2 p){ float a=.5,s=0.; for(int i=0;i<5;i++){ s+=a*n(p); p=p*2.03+17.; a*=.5; } return s; }
@@ -127,7 +127,9 @@ function cubeGeometry() {
 export const TRAYS = { copper: { color: 0xd98a5c, rough: 0.3, tint: [0.62, 0.3, 0.16] }, silver: { color: 0xd5d8dc, rough: 0.24, tint: [0.6, 0.61, 0.63] }, brass: { color: 0xe0b661, rough: 0.27, tint: [0.66, 0.47, 0.17] } };
 
 export class Tray {
-  constructor(canvas, { ratio = Math.min(devicePixelRatio, 2), look = {} } = {}) {
+  constructor(canvas, { ratio = Math.min(devicePixelRatio, 2), look = {}, steam } = {}) {
+    // Steam moves all the time and lies over everything else: on a sheet of its own it leaves the rest of the picture alone.
+    if (steam) { this.mist = new T.Scene(); this.air = new T.WebGLRenderer({ canvas: steam, alpha: true, powerPreference: 'low-power' }); this.air.setPixelRatio(1); }
     const r = this.r = new T.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'low-power' });
     r.setPixelRatio(ratio); r.transmissionResolutionScale = 0.6; r.toneMapping = T.ACESFilmicToneMapping; r.toneMappingExposure = 1.0; r.shadowMap.enabled = true; r.shadowMap.type = T.PCFShadowMap;
     this.scene = new T.Scene(); this.cam = new T.PerspectiveCamera(24, 1, 1, 400); this.glasses = new Map(); this.radius = LAYOUT[0].r; this.sway = 0;
@@ -180,7 +182,7 @@ export class Tray {
     this.m = {
       glass: new T.MeshPhysicalMaterial({ transmission: 1, thickness: 0.22, ior: 1.5, roughness: 0, specularIntensity: 1, envMapIntensity: 0.9, attenuationColor: new T.Color(0xe9f5f2), attenuationDistance: 9 }),
       // Real glass reads by its edges: this thin layer carries the bright and dark lines of the silhouette.
-      line: new T.ShaderMaterial({ transparent: true, depthWrite: false, premultipliedAlpha: true, vertexShader: 'varying vec3 n,w; void main(){ vec4 m=modelViewMatrix*vec4(position,1.); n=normalMatrix*normal; w=-m.xyz; gl_Position=projectionMatrix*m; }',
+      line: new T.ShaderMaterial({ transparent: true, depthWrite: false, premultipliedAlpha: true, vertexShader: 'varying vec3 n,w; void main(){ vec4 m=modelViewMatrix*instanceMatrix*vec4(position,1.); n=normalMatrix*mat3(instanceMatrix)*normal; w=-m.xyz; gl_Position=projectionMatrix*m; }',
         fragmentShader: `varying vec3 n,w; void main(){ vec3 N=normalize(n); float f=1.-abs(dot(N,normalize(w))); float hi=smoothstep(.62,.86,f)*(1.-smoothstep(.88,.97,f)), dk=smoothstep(.9,1.,f);
           float s=smoothstep(.075,.0,abs(N.x+.56))*.55+smoothstep(.03,.0,abs(N.x-.7))*.35; s*=step(0.,N.z)*smoothstep(-.4,.1,N.y+.35);
           float a=clamp(hi*.42+s,0.,.8); vec3 c=vec3(.96,.985,1.)*a; float b=dk*.55; gl_FragColor=vec4(c+vec3(.10,.13,.14)*b*(1.-a), a+b*(1.-a)); }` }),
@@ -188,12 +190,20 @@ export class Tray {
       steel: new T.MeshPhysicalMaterial({ metalness: 1, color: 0xf0f1f3, roughness: 0.2, envMapIntensity: 1.7 }),
       gold: new T.MeshStandardMaterial({ metalness: 1, color: 0xe7bd62, roughness: 0.2 }),
       sugar: new T.MeshPhysicalMaterial({ color: 0xf3f0e8, roughness: 0.8, normalMap: grain, normalScale: new T.Vector2(0.7, 0.7), sheen: 0.5, sheenRoughness: 0.4 }),
-      glow: new T.MeshBasicMaterial({ map: glow, transparent: true, depthWrite: false, blending: T.AdditiveBlending, opacity: 0.4 }),
+      glow: new T.MeshBasicMaterial({ map: glow, transparent: true, depthWrite: false, blending: T.AdditiveBlending, opacity: 0.34 }),
     };
+    const SU = 'varying vec2 u; varying float amount, seed; attribute vec2 puff; void main(){ u=uv; amount=puff.x; seed=puff.y; gl_Position=projectionMatrix*modelViewMatrix*instanceMatrix*vec4(position,1.); }';
+    this.puff = new T.InstancedBufferAttribute(new Float32Array(MAX * 4), 2); this.g.steam.setAttribute('puff', this.puff);
+    this.m.steam = new T.ShaderMaterial({ uniforms: { time: this.time }, transparent: true, depthWrite: false, premultipliedAlpha: true, vertexShader: SU, fragmentShader: STEAM_FRAG });
+    // What every glass has alike is drawn for all of them in one go: asking the graphics card is what costs the processor, not the drawing.
+    const row = (name, geometry, material, { n = MAX * 2, order = 0, cast = false, catches = false, scene = this.scene } = {}) => { const m = new T.InstancedMesh(geometry, material, n); m.count = 0; m.frustumCulled = false; m.renderOrder = order; m.castShadow = cast; m.receiveShadow = catches; scene.add(m); return [name, m]; };
+    const { g, m } = this; this.rows = Object.fromEntries([row('shade', g.disc, this.blob), row('saucer', g.saucer, m.china, { cast: true, catches: true }), row('glow', g.disc, m.glow, { order: 1 }), row('glass', g.shell, m.glass), row('line', g.skin, m.line, { order: 3 }), row('gold', g.gold, m.gold), row('spoon', g.spoon, m.steel, { cast: true }), row('sugar', g.cube, m.sugar, { n: MAX * 8, cast: true, catches: true }), row('steam', g.steam, m.steam, { order: 5, scene: this.mist ?? this.scene })]);
+    // On its own sheet the steam still has to pass behind the glasses in front of it.
+    if (this.mist) { const solid = new T.MeshBasicMaterial({ colorWrite: false }); this.front = [['glass', g.shell], ['spoon', g.spoon]].map(([k, shape]) => { const [, x] = row(k, shape, solid, { scene: this.mist }); x.instanceMatrix = this.rows[k].instanceMatrix; return [k, x]; }); }
     this.shape(this.radius);
   }
 
-  setTray(name) { const t = TRAYS[name] ?? TRAYS.copper; this.metal.color.set(t.color); this.edge.color.set(t.color); this.edge.roughness = t.rough * 0.7; this.trayTint.value.set(...t.tint); }
+  setTray(name) { const t = TRAYS[name] ?? TRAYS.copper; this.metal.color.set(t.color); this.edge.color.set(t.color); this.edge.roughness = t.rough * 0.7; this.trayTint.value.set(...t.tint); this.dirty = true; }
 
   shape(r) {
     this.radius = r; this.floor.scale.setScalar(r); this.wall.geometry.dispose();
@@ -205,25 +215,24 @@ export class Tray {
   }
 
   /** Folded, the tray is put away and one glass stays out. */
-  fold(on) { this.folded = on; if (on) for (const g of this.glasses.values()) { this.scene.remove(g.G); this.glasses.delete(g.id); } this.placed = false; }
+  fold(on) { this.folded = on; if (on) for (const g of this.glasses.values()) this.drop(g); this.placed = false; }
 
-  size(w, h) { this.w = w; this.h = h; this.r.setSize(w, h, false); this.cam.aspect = w / h; this.cam.updateProjectionMatrix(); if (this.floor) this.shape(this.radius); }
+  drop(g) { this.scene.remove(g.G); g.liquid.geometry.dispose(); g.liquid.material.dispose(); g.stream?.geometry.dispose(); g.stream?.material.dispose(); this.glasses.delete(g.id); this.dirty = true; }
+
+  size(w, h) { this.w = w; this.h = h; this.r.setSize(w, h, false); this.air?.setSize(w, h, false); this.dirty = true; this.cam.aspect = w / h; this.cam.updateProjectionMatrix(); if (this.floor) this.shape(this.radius); }
 
   pour(id) {
     const G = new T.Group(), body = new T.Group(); body.position.y = 0.2; G.add(body);
-    const shade = new T.Mesh(this.g.disc, this.blob); shade.rotation.x = -Math.PI / 2; shade.scale.setScalar(12.4); shade.position.y = 0.012; G.add(shade);
-    const saucer = new T.Mesh(this.g.saucer, this.m.china); saucer.castShadow = saucer.receiveShadow = true; G.add(saucer);
-    const glow = new T.Mesh(this.g.disc, this.m.glow.clone()); glow.rotation.x = -Math.PI / 2; glow.rotation.z = -0.5; glow.scale.set(6.4, 4.2, 1); glow.position.set(2.3, 0.86, -1.1); glow.renderOrder = 1; G.add(glow);
+    // Only where each part stands: rows() draws them.
+    const part = (name, to = G) => { const o = new T.Object3D(); o.name = name; to.add(o); return o; };
+    const shade = part('shade'), glow = part('glow'), steam = part('steam'), spoon = part('spoon', body), gold = part('gold', body); part('saucer'); part('glass', body); part('line', body);
+    shade.rotation.x = -Math.PI / 2; shade.scale.setScalar(12.4); shade.position.y = 0.012;
+    glow.rotation.x = -Math.PI / 2; glow.rotation.z = -0.5; glow.scale.set(6.4, 4.2, 1); glow.position.set(2.3, 0.86, -1.1); gold.rotation.x = Math.PI / 2; gold.position.y = RIM - 0.2;
     const u = { env: this.env, turn: { value: -this.turn }, level: { value: 5 }, heat: { value: 1 }, stir: { value: 0 }, time: this.time, inner: { value: inner }, eye: this.eye, tray: this.trayTint };
-    const tea = new T.ShaderMaterial({ uniforms: u, vertexShader: TEA_VERT, fragmentShader: TEA_FRAG });
-    const liquid = new T.Mesh(new T.BufferGeometry(), tea), surface = new T.Mesh(new T.BufferGeometry(), tea); liquid.castShadow = true; body.add(liquid, surface);
-    const glass = new T.Mesh(this.g.shell, this.m.glass); body.add(glass); const line = new T.Mesh(this.g.skin, this.m.line); line.renderOrder = 3; body.add(line);
-    const gold = new T.Mesh(this.g.gold, this.m.gold); gold.rotation.x = Math.PI / 2; gold.position.y = RIM - 0.2; body.add(gold);
-    const spoon = new T.Mesh(this.g.spoon, this.m.steel); spoon.castShadow = true; body.add(spoon);
-    const su = { time: this.time, amount: { value: 0 }, seed: { value: Math.random() * 40 } };
-    const steam = new T.Mesh(this.g.steam, new T.ShaderMaterial({ uniforms: su, transparent: true, depthWrite: false, premultipliedAlpha: true, vertexShader: 'varying vec2 u; void main(){ u=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }', fragmentShader: STEAM_FRAG })); steam.renderOrder = 5; G.add(steam);
-    this.scene.add(G);
-    return { id, G, body, liquid, surface, spoon, steam, glow, u, su, sugar: [], level: 0, at: 0, heat: 0, stir: 0, born: 0, phase: Math.random() * 6 };
+    const liquid = new T.Mesh(new T.BufferGeometry(), new T.ShaderMaterial({ uniforms: u, vertexShader: TEA_VERT, fragmentShader: TEA_FRAG })); liquid.castShadow = true; body.add(liquid);
+    const su = { amount: { value: 0 }, seed: { value: Math.random() * 40 } };
+    this.scene.add(G); this.dirty = true;
+    return { id, G, body, liquid, spoon, steam, glow, u, su, sugar: [], level: 0, at: 0, heat: 0, stir: 0, born: 0, phase: Math.random() * 6 };
   }
 
   /** sessions: [{id, state: 'working'|'asking'|'done', heat 0..1, room 0..1, agents}] */
@@ -236,7 +245,8 @@ export class Tray {
       if (!g) { g = this.pour(s.id); this.glasses.set(s.id, g); g.G.position.set(plan.p[i][0], 0, plan.p[i][1]); g.G.scale.setScalar(0.001); }
       g.s = s; g.gone = false; g.goal = plan.p[i];
       const n = Math.min(4, s.agents ?? 0);
-      while (g.sugar.length < n) { const k = g.sugar.length, c = new T.Mesh(this.g.cube, this.m.sugar); c.castShadow = c.receiveShadow = true; const a = 2.75 + k * 0.42; c.position.set(Math.cos(a) * 3.25, 0.82, Math.sin(a) * 3.25); c.rotation.set(0.1, 0.4 + k * 1.3, 0.12); c.scale.setScalar(0.9); g.G.add(c); g.sugar.push(c); }
+      if (g.sugar.length !== n) this.dirty = true;
+      while (g.sugar.length < n) { const k = g.sugar.length, c = new T.Object3D(); c.name = 'sugar'; const a = 2.75 + k * 0.42; c.position.set(Math.cos(a) * 3.25, 0.82, Math.sin(a) * 3.25); c.rotation.set(0.1, 0.4 + k * 1.3, 0.12); c.scale.setScalar(0.9); g.G.add(c); g.sugar.push(c); }
       while (g.sugar.length > n) g.G.remove(g.sugar.pop());
     });
     for (const g of this.glasses.values()) if (!seen.has(g.id) && g.tip === undefined) g.gone = true;
@@ -248,7 +258,7 @@ export class Tray {
   tipping(g, dt) {
     g.tip += dt; const t = g.tip, S = T.MathUtils.smoothstep, side = g.goal[0] >= 0 ? 1 : -1, lift = S(t, 0, 0.45), out = S(t, 0.1, 0.75), lean = S(t, 0.55, 1.35) * (1 - S(t, 1.9, 2.4));
     g.body.position.set(side * out * Math.max(0, this.radius - 1.4 - Math.abs(g.goal[0])), 0.2 + lift * 4.2, 0); g.body.rotation.z = -side * lean * 1.75; g.spoon.visible = t < 0.25;
-    g.level = Math.max(0, (g.full ??= g.level) * (1 - S(t, 0.8, 1.5))); g.steam.visible = false; g.glow.material.opacity *= 0.9;
+    g.level = Math.max(0, (g.full ??= g.level) * (1 - S(t, 0.8, 1.5))); g.steam.visible = false; g.shine *= 0.9;
     const flow = S(t, 0.82, 0.95) * (1 - S(t, 1.45, 1.75));
     if (!g.stream) { g.stream = new T.Mesh(new T.CylinderGeometry(0.2, 0.09, 1, 20, 1), new T.MeshPhysicalMaterial({ color: 0xb02a05, roughness: 0.05, transparent: true, opacity: 0.88, envMapIntensity: 1.4 })); g.G.add(g.stream); }
     const lip = new T.Vector3(side * 2.5, RIM - 0.1, 0).applyEuler(g.body.rotation).add(g.body.position), fall = 15 * S(t, 0.82, 1.15); g.stream.visible = flow > 0.01; g.stream.scale.set(flow, Math.max(0.01, fall), flow); g.stream.position.set(lip.x + side * 0.1, lip.y - fall / 2, lip.z);
@@ -258,16 +268,18 @@ export class Tray {
   fill(g, h) {
     if (Math.abs(h - g.at) < 0.004) return; g.at = h; g.u.level.value = h;
     const pts = [[0.001, FLOOR]]; for (let i = 0; i <= 40; i++) { const y = FLOOR + (h - FLOOR) * i / 40; pts.push([radius(y) - WALL - 0.006, y]); }
-    g.liquid.geometry.dispose(); g.liquid.geometry = new T.LatheGeometry(pts.map(([x, y]) => new T.Vector2(x, y)), 72);
-    g.surface.geometry.dispose(); const c = new T.CircleGeometry(radius(h) - WALL - 0.006, 72); c.rotateX(-Math.PI / 2); c.translate(0, h, 0); g.surface.geometry = c;
+    // Side and surface in one piece; the shader tells them apart by which way they face.
+    const side = new T.LatheGeometry(pts.map(([x, y]) => new T.Vector2(x, y)), 72), top = new T.CircleGeometry(radius(h) - WALL - 0.006, 72), one = new T.BufferGeometry(), shift = side.attributes.position.count; top.rotateX(-Math.PI / 2); top.translate(0, h, 0);
+    for (const k of ['position', 'normal']) one.setAttribute(k, new T.Float32BufferAttribute([...side.attributes[k].array, ...top.attributes[k].array], 3)); one.setIndex([...side.index.array, ...Array.from(top.index.array, (i) => i + shift)]);
+    g.liquid.geometry.dispose(); g.liquid.geometry = one;
   }
 
   /** Where the spoon belongs: stirring, knocking on the glass, or laid on the saucer. */
   pose(g, t) {
     const s = g.s.state, foot = new T.Vector3(), tip = new T.Vector3(), z = new T.Vector3(0, 0, 1);
     if (s === 'done') { foot.set(-2.2, 1.12, 3.28); tip.set(4.9, 1.2, 1.7); z.set(0, 1, 0); }
-    else if (s === 'working') { const a = t * 3.6 + g.phase; foot.set(Math.cos(a) * 0.8 - 0.1, 1.3, Math.sin(a) * 0.8); tip.set(1.75 + Math.cos(a) * 0.22, 8.3, -0.55 + Math.sin(a) * 0.22); }
-    else { const k = (t + g.phase) % 2.8, tap = k < 0.84 ? Math.abs(Math.sin(k * Math.PI / 0.28)) * (1 - k * 0.7) : 0; foot.set(-0.9, 1.2, 0.3); tip.set(2.3 - tap * 0.75, 8, -0.7 + tap * 0.2); }
+    else if (s === 'working') { const a = t * STIR + g.phase; foot.set(Math.cos(a) * 0.8 - 0.1, 1.3, Math.sin(a) * 0.8); tip.set(1.75 + Math.cos(a) * 0.22, 8.3, -0.55 + Math.sin(a) * 0.22); }
+    else { const k = (t + g.phase) % KNOCK, tap = k < 0.84 ? Math.abs(Math.sin(k * Math.PI / 0.28)) * (1 - k * 0.7) : 0; foot.set(-0.9, 1.2, 0.3); tip.set(2.3 - tap * 0.75, 8, -0.7 + tap * 0.2); }
     const y = tip.sub(foot).normalize(), x = new T.Vector3().crossVectors(y, z).normalize(); z.crossVectors(x, y);
     return { p: foot, q: new T.Quaternion().setFromRotationMatrix(new T.Matrix4().makeBasis(x, y, z)) };
   }
@@ -286,26 +298,50 @@ export class Tray {
   draw(t, dt) {
     this.time.value = t; const k = ease(dt, 5);
     if (Math.abs((this.goal ?? this.radius) - this.radius) > 0.01) this.shape(mix(this.radius, this.goal, ease(dt, 3)));
-    let alive = false, moving = Math.abs((this.goal ?? this.radius) - this.radius) > 0.01, spoons = false;
+    let alive = false, moving = Math.abs((this.goal ?? this.radius) - this.radius) > 0.01;
     for (const g of this.glasses.values()) {
       const s = g.s; g.born = mix(g.born, g.gone ? 0 : 1, ease(dt, g.gone ? 9 : 6));
-      if (g.gone && g.born < 0.02) { this.scene.remove(g.G); g.liquid.geometry.dispose(); g.surface.geometry.dispose(); this.glasses.delete(g.id); continue; }
+      if (g.gone && g.born < 0.02) { this.drop(g); continue; }
       g.G.scale.setScalar(Math.max(0.001, g.born)); g.G.position.x = mix(g.G.position.x, g.goal[0], k); g.G.position.z = mix(g.G.position.z, g.goal[1], k);
       if (g.tip === undefined) g.level = mix(g.level, s.room, ease(dt, 2)); g.heat = mix(g.heat, s.heat, ease(dt, 2)); g.stir = mix(g.stir, s.state === 'working' ? 1 : 0, ease(dt, 3));
       if (g.tip !== undefined) this.tipping(g, dt);
       this.fill(g, FLOOR + 0.35 + g.level * 5.95); const warm = T.MathUtils.smoothstep(g.heat, 0, 0.12); g.u.heat.value = warm; g.u.stir.value = g.stir;
       this.spoonTo(g, t, dt);
-      g.su.amount.value = warm * mix(0.3, 1, g.heat); g.steam.position.set(0, g.at + 5.7, 0); g.steam.visible = g.heat > 0.01 && g.tip === undefined; g.steam.quaternion.setFromEuler(new T.Euler(0, Math.atan2(this.cam.position.x - g.G.position.x, this.cam.position.z - g.G.position.z), 0)); g.glow.material.opacity = 0.34 * warm;
+      g.su.amount.value = warm * mix(0.3, 1, g.heat); g.steam.position.set(0, g.at + 5.7, 0); g.steam.visible = g.heat > 0.01 && g.tip === undefined; g.steam.quaternion.setFromEuler(new T.Euler(0, Math.atan2(this.cam.position.x - g.G.position.x, this.cam.position.z - g.G.position.z), 0)); g.shine = warm;
       if (g.hover !== undefined && g.tip === undefined) g.body.position.y = 0.2 + (g.lift = mix(g.lift ?? 0, g.hover ? 0.35 : 0, ease(dt, 10)));
-      moving ||= g.born < 0.99 || g.tip !== undefined || Math.hypot(g.goal[0] - g.G.position.x, g.goal[1] - g.G.position.z) > 0.02; spoons ||= s.state !== 'done' || g.carry < 1 || Math.abs(g.level - s.room) > 0.01;
+      moving ||= g.born < 0.99 || g.tip !== undefined || Math.hypot(g.goal[0] - g.G.position.x, g.goal[1] - g.G.position.z) > 0.02;
       alive ||= g.tip !== undefined || g.carry < 1 || g.lift > 0.01 || s.state !== 'done' || g.heat > 0.01 || g.born < 0.99;
     }
     const tipping = [...this.glasses.values()].some((g) => g.tip !== undefined); this.back = mix(this.back ?? 1, tipping ? 1.24 : 1, ease(dt, 4)); this.moving = moving ||= Math.abs(this.back - 1) > 0.002; alive ||= moving;
     const e = 0.62, y = Math.sin(e) * this.dist * this.back, z = Math.cos(e) * this.dist * this.back; this.cam.position.set(Math.sin(this.sway) * z, y, Math.cos(this.sway) * z); this.cam.lookAt(0, this.folded ? 5 : 2.9 + this.radius * 0.02, 0); this.cam.updateMatrixWorld();
-    // The shadow map is the dearest part of a frame, and most frames do not move what casts it.
-    this.busy = moving || [...this.glasses.values()].some((g) => g.carry < 1 || g.lift > 0.01 || g.s.state === 'working' || (g.s.state === 'asking' && (t + g.phase) % 2.8 < 0.9)); this.moving = moving; this.tick = (this.tick ?? 0) + 1; this.r.shadowMap.autoUpdate = false; if (moving || this.tick < 8 || (spoons && this.tick % 3 === 0) || this.tick % 40 === 0) this.r.shadowMap.needsUpdate = true;
+    const all = [...this.glasses.values()], taps = all.some((g) => g.s.state === 'asking' && (t + g.phase) % KNOCK < 0.9), stirs = all.some((g) => g.s.state === 'working');
+    // quick: the eye follows it. busy: something besides the steam moves.
+    this.quick = moving || taps || all.some((g) => g.carry < 1 || Math.abs((g.lift ?? 0) - (g.hover ? 0.35 : 0)) > 0.01); this.busy = this.quick || stirs; this.moving = moving; this.tick = (this.tick ?? 0) + 1;
     if (this.view) { this.cam.position.set(...this.view.from); this.cam.lookAt(...this.view.to); this.cam.updateMatrixWorld(); }
-    this.r.render(this.scene, this.cam); return alive;
+    this.rowsUp(all);
+    // The picture is drawn again only when something in it moved; every few seconds anyway, for what cannot be seen from here.
+    const now = [...this.cam.position, ...this.cam.quaternion, ...all.flatMap((g) => [g.at, g.u.heat.value * 0.2, g.stir])], same = now.length === this.seen?.length && now.every((v, i) => Math.abs(v - this.seen[i]) < 0.004);
+    if (this.busy || this.dirty || !same || !this.mist || this.tick < 8 || t - this.last > 4) {
+      this.r.shadowMap.autoUpdate = false; if (moving || this.dirty || this.tick < 8 || this.tick % 3 === 0 || !this.busy) this.r.shadowMap.needsUpdate = true;
+      this.r.render(this.scene, this.cam); this.seen = now; this.last = t; this.dirty = false;
+    }
+    if (this.mist && (this.rows.steam.count || this.steamed) && (moving || !this.busy || this.tick % 2)) { this.steamed = this.rows.steam.count > 0; this.air.render(this.mist, this.cam); }
+    return alive;
+  }
+
+  /** Tells the rows where the parts of each glass stand now. */
+  rowsUp(all) {
+    const n = {}, moved = new Set(), white = new T.Color();
+    const put = (o, g) => {
+      const m = this.rows[o.name]; if (!m || !o.visible) return; const i = n[o.name] = (n[o.name] ?? -1) + 1, a = m.instanceMatrix.array, e = o.matrixWorld.elements;
+      if (i * 16 >= a.length) return; for (let k = 0; k < 16; k++) if (Math.abs(a[i * 16 + k] - e[k]) > 1e-5) { m.setMatrixAt(i, o.matrixWorld); moved.add(m); break; }
+      if (o.name === 'glow') { if (!(Math.abs(g.shine - g.shone) < 0.02)) { g.shone = g.shine; this.dirty = true; } m.setColorAt(i, white.setScalar(g.shine)); }
+      if (o.name === 'steam') { this.puff.setXY(i, g.su.amount.value, g.su.seed.value); this.puff.needsUpdate = true; }
+    };
+    for (const g of all) { g.G.updateMatrixWorld(); g.G.traverse((o) => put(o, g)); }
+    for (const [k, m] of Object.entries(this.rows)) { const c = Math.min((n[k] ?? -1) + 1, m.instanceMatrix.count); if (m.count !== c) { m.count = c; if (k !== 'steam') this.dirty = true; } if (moved.has(m)) m.instanceMatrix.needsUpdate = true; m.visible = c > 0; }
+    if (this.dirty && this.rows.glow.instanceColor) this.rows.glow.instanceColor.needsUpdate = true;
+    for (const [k, x] of this.front ?? []) { x.count = this.rows[k].count; x.visible = x.count > 0; }
   }
 
   project(x, y, z) { const v = new T.Vector3(x, y, z).project(this.cam); return [(v.x + 1) / 2 * this.w, (1 - v.y) / 2 * this.h]; }
@@ -315,5 +351,5 @@ export class Tray {
     return best?.id ?? null;
   }
   hover(id) { for (const g of this.glasses.values()) g.hover = g.id === id; }
-  dispose() { this.r.dispose(); this.r.forceContextLoss(); }
+  dispose() { for (const r of [this.r, this.air]) { r?.dispose(); r?.forceContextLoss(); } }
 }
