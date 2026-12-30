@@ -6,7 +6,7 @@ Açık Claude Code sohbetlerin, tepside birer bardak çay.
 
 ![Bakır tepside dört bardak çay, her biri bir Claude Code sohbetinin adını taşıyor](docs/tepsi.jpg)
 
-Bir sohbeti işine bırakıp unutuyorsun. İşi bitiyor ya da sana bir şey sormak için duruyor, kimse fark etmiyor. Bir saat sonra döndüğünde sohbetin önbelleği de silinmiş oluyor, ilk mesajın bütün yazışmayı önbelleğe baştan yazdırıyor: sıcakken okumanın küçük ücreti yerine normal girdi fiyatının 2 katına kadar (1 saatlik önbellekte 2, 5 dakikalıkta 1,25 katı).
+Bir sohbeti işine bırakıp unutuyorsun. İşi bitiyor ya da sana bir şey sormak için duruyor, kimse fark etmiyor. Bir saat sonra döndüğünde sohbetin önbelleği de silinmiş oluyor, ilk mesajın bütün yazışmayı önbelleğe baştan yazdırıyor. Bu, normal girdi fiyatının iki katına kadar çıkabiliyor.
 
 Demli açık olan her sohbeti ekranın kenarındaki bir tepsiye koyar. Sohbete geçmeden hepsinin durumunu görürsün.
 
@@ -14,13 +14,13 @@ Demli açık olan her sohbeti ekranın kenarındaki bir tepsiye koyar. Sohbete g
 |---|---|
 | Buhar | Önbellek sıcak, devam etmek ucuz. |
 | Koyu, dumansız çay | Önbellek silinmiş, devam edersen her şey baştan okunur. |
-| Kaşık karıştırıyor | Claude çalışıyor. |
+| Kaşık karıştırıyor | Claude çalışıyor. Etikette ne yaptığı ve ne kadardır sürdüğü yazar. |
 | Kaşık bardağa vuruyor, etiket sarı | Claude seni bekliyor. |
 | Kaşık tabakta | İşini bitirdi. |
 | Çayın seviyesi | Sohbette kalan yer. |
 | Küp şekerler | Çalışan yardımcı ajanlar. |
 
-Bardağa tıklayınca sohbeti **açabilir** ya da **dökebilirsin**. Dökmek sohbeti durdurur; yazışma silinmez, sonra kaldığın yerden açarsın.
+Bardağa tıklayınca sohbeti **açabilir** ya da **dökebilirsin**. Dökmek sohbeti durdurur; yazışma silinmez, sonra kaldığın yerden açarsın. Terminal ya da iTerm2'deki sohbet kendi sekmesinde açılır; macOS önce izin ister.
 
 ## Kurulum
 
@@ -46,7 +46,9 @@ Sonra bir sohbette `/demli` yaz. Bardak resimleri Claude masaüstü uygulamasın
 
 - Tepsiyi metalinden tutup taşı. Boyunu kenarından çekerek ya da iki parmakla değiştir.
 - Fareyle tepsinin üstüne gelince sağ üstte çıkan düğme tepsiyi, seni en çok bekleyen tek bardağa küçültür. Bardağa tıklayınca ya da ⌥⌘D ile geri açılır.
-- Tepsiye sağ tıkla ya da menü çubuğundaki bardağı aç: pencerelerin üstünde ya da widget gibi masaüstünde durması, bakır, pirinç ve gümüş tepsi, kaşık sesi, soğumadan on dakika önce haber, boşta kalan bardağı dökme ve günün adisyonu orada.
+- "Bugünün adisyonu" günün bardaklarını ve model çağrılarını sayar, yardımcı ajanlarınkini ayrı yazar, çayın kaç kez soğuduğunu gösterir. Yanında son yedi günün defteri de gelir.
+- İki haber var, ikisi de sen açana kadar kapalı: sohbet soğumadan on dakika önce ve bir sohbet seni bir dakikadan uzun bekleyince.
+- Tepsiye sağ tıkla ya da menü çubuğundaki bardağı aç: pencerelerin üstünde ya da widget gibi masaüstünde durması, bakır, pirinç ve gümüş tepsi, kaşık sesi, haberler, boşta kalan bardağı dökme ve adisyon orada.
 - "Örnek sohbetleri göster" tepsiyi uydurma sohbetlerle doldurur.
 
 ## Gizlilik
