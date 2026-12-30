@@ -57,26 +57,42 @@ final class Sessions {
         if let c = tails[id], c.size == size, c.date == date { return c.text }
         guard let h = try? FileHandle(forReadingFrom: url) else { return "" }
         defer { try? h.close() }
-        var text = ""
+        var text = "", doing = ""
         for want: UInt64 in [400_000, 6_000_000] {
             try? h.seek(toOffset: size > want ? size - want : 0)
-            let lines = (try? h.readToEnd()).map { Self.usage(in: $0, asked: true) } ?? []
+            let lines = (try? h.readToEnd()).map { Self.usage(in: $0, asked: true) { doing = $0 } } ?? []
             text = lines.suffix(8).joined(separator: "\n")
             if !text.isEmpty || size <= want { break }
         }
+        if !doing.isEmpty { text += (text.isEmpty ? "" : "\n") + doing }
         tails[id] = (size, date, text)
         return text
     }
 
     /// Lines that hold a model call's usage, cut down to that: what was said in the conversation is dropped here.
     /// With `asked`, each call is preceded by the time of the line it answered (and nothing else of that line): the cache's life runs from the request, not the reply.
-    static func usage(in data: Data, asked: Bool = false) -> [String] {
-        let mark = Data("\"usage\"".utf8), user = Data("\"type\":\"user\"".utf8)
-        var out: [String] = [], before: Data.SubSequence?, last = ""
+    /// With `doing`, the tool call still running (the oldest, if several) is handed over as one line: its name and when it began, never what it was given.
+    static func usage(in data: Data, asked: Bool = false, doing: ((String) -> Void)? = nil) -> [String] {
+        let mark = Data("\"usage\"".utf8), user = Data("\"type\":\"user\"".utf8), began = Data("\"type\":\"call-started\"".utf8), ended = Data("\"tool_use_id\":\"".utf8)
+        var out: [String] = [], before: Data.SubSequence?, last = "", open: [String: (name: String, at: String)] = [:], closed = Set<String>()
         for line in data.split(separator: 10) {
             guard line.range(of: mark) != nil, let o = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any], o["type"] as? String == "assistant", let m = o["message"] as? [String: Any], let u = m["usage"] as? [String: Any] else {
-                if asked, line.range(of: user) != nil { before = line }
+                let said = line.range(of: user) != nil
+                if asked, said { before = line }
+                guard doing != nil else { continue }
+                if line.range(of: began) != nil {
+                    if let c = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any], c["type"] as? String == "call-started", let id = c["toolUseId"] as? String, !closed.contains(id) { open[id] = (c["name"] as? String ?? "", c["timestamp"] as? String ?? "") }
+                } else if said {
+                    // Results are found by their key alone, so a long one is never parsed. A line of the person's own starts a new turn: whatever was left open before it was cut short.
+                    var from = line.startIndex, any = false
+                    while let r = line.range(of: ended, in: from..<line.endIndex), let e = line[r.upperBound...].firstIndex(of: 34) { let id = String(decoding: line[r.upperBound..<e], as: UTF8.self); open[id] = nil; closed.insert(id); from = e; any = true }
+                    if !any { open.removeAll() }
+                }
                 continue
+            }
+            // Older transcripts have no line for a call's start: the reply that asked for the tool stands in, and the start line, where there is one, sets the time right.
+            if doing != nil, o["isSidechain"] as? Bool != true, let blocks = m["content"] as? [[String: Any]] {
+                for b in blocks where b["type"] as? String == "tool_use" { if let id = b["id"] as? String, !closed.contains(id), open[id] == nil { open[id] = (b["name"] as? String ?? "", o["timestamp"] as? String ?? "") } }
             }
             // Only the line right before a new reply is opened, so a long tool result costs nothing unless it is that line.
             if asked, let b = before, m["id"] as? String != last, let q = try? JSONSerialization.jsonObject(with: Data(b)) as? [String: Any], q["type"] as? String == "user", q["isSidechain"] as? Bool != true, let at = q["timestamp"] as? String {
@@ -87,6 +103,9 @@ final class Sessions {
             slim["cache_creation"] = u["cache_creation"]
             let small: [String: Any] = ["type": "assistant", "timestamp": o["timestamp"] ?? "", "isSidechain": o["isSidechain"] ?? false, "message": ["id": m["id"] ?? "", "model": m["model"] ?? "", "usage": slim]]
             if let t = (try? JSONSerialization.data(withJSONObject: small)).flatMap({ String(data: $0, encoding: .utf8) }) { out.append(t) }
+        }
+        if let d = open.values.filter({ !$0.at.isEmpty }).min(by: { ($0.at, $0.name) < ($1.at, $1.name) }) {
+            doing?("{\"type\":\"call-started\",\"name\":\"\(d.name.filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }.prefix(80))\",\"timestamp\":\"\(d.at.filter { $0.isNumber || "-:.TZ+".contains($0) })\"}")
         }
         return out
     }

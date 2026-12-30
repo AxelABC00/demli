@@ -37,15 +37,28 @@ const SMALL = /claude-3|haiku-4|(opus|sonnet)-4(-[0-5])?(-20\d{6}|@|$)/;
 /** A prompt past 200K proves the large window. A model not named above is taken for a newer one, and those have all been 1M: guessing small would show a nearly full glass that is not. */
 export const windowOf = (model, tokens, set) => set || (tokens <= 2e5 && SMALL.test(model) ? 2e5 : 1e6);
 
+/** The tool call still running, as the collectors leave it at the end of a tail: its name and when it began, nothing of what it was given. */
+export function doingOf(tail) {
+  const i = tail.lastIndexOf('"call-started"'); if (i < 0) return null;
+  let d; try { d = JSON.parse(tail.slice(tail.lastIndexOf('\n', i) + 1).split('\n')[0]); } catch { return null; }
+  const at = Date.parse(d.timestamp); return d.type === 'call-started' && at ? { tool: String(d.name ?? ''), at } : null;
+}
+
+const KINDS = [['run', /^(Bash|BashOutput|KillShell|KillBash|PowerShell)$/], ['read', /^(Read|NotebookRead)$/], ['write', /^(Edit|Write|MultiEdit|NotebookEdit)$/], ['find', /^(Grep|Glob|LS|ToolSearch)$/], ['web', /^Web(Fetch|Search)$/], ['help', /^(Agent|Task)$/]];
+/** Which plain word stands for a tool; anything not known, MCP tools among them, is just a tool. */
+export const kindOf = (tool) => KINDS.find(([, re]) => re.test(tool))?.[0] ?? 'other';
+
 /** One session file + its transcript tail → one glass. */
 export function glass({ session: s, tail = '', agents = 0, now, window }) {
   const u = lastUsage(tail), age = u ? now - u.from : 0;
   const state = s.status === 'waiting' ? 'asking' : s.status === 'busy' || agents > 0 ? 'working' : 'done';
+  // Only a busy session can be inside a call: one left open by an interrupted turn would otherwise run for ever.
+  const doing = s.status === 'busy' ? doingOf(tail) : null;
   return {
     id: s.sessionId, pid: s.pid, name: (s.name || s.cwd?.split('/').pop() || 'Claude').trim(), state, why: s.status === 'waiting' ? String(s.waitingFor ?? '') : '',
     since: s.statusUpdatedAt ?? s.startedAt ?? now, started: s.startedAt ?? 0, agents, tokens: u?.tokens ?? 0,
     heat: u ? Math.max(0, Math.min(1, 1 - age / u.ttl)) : 1, coldAt: u ? u.from + u.ttl : 0,
-    room: u ? Math.max(0.03, 1 - u.tokens / windowOf(u.model, u.tokens, window)) : 1, host: s.hostSessionId ?? '',
+    room: u ? Math.max(0.03, 1 - u.tokens / windowOf(u.model, u.tokens, window)) : 1, host: s.hostSessionId ?? '', tool: doing ? kindOf(doing.tool) : '', toolAt: doing?.at ?? 0,
   };
 }
 
@@ -57,8 +70,8 @@ export function serve(all, max = 6) {
 }
 
 const TEXT = {
-  tr: { asks: 'Seni bekliyor', works: 'Çalışıyor', cools: (m) => `${m} dk sonra soğur`, cold: 'Soğudu', fresh: 'Taze', helpers: (n) => `${n} yardımcı`, again: (t) => `Devam edersen ${t} jeton baştan okunur`, room: (p) => `%${p} yer kaldı`, k: ' bin', m: ' milyon', open: 'Aç', pour: 'Dök', keep: 'Vazgeç', sure: 'Sohbet durur. Yazışma silinmez, sonra kaldığın yerden açarsın.', busy: 'Hâlâ çalışıyor, işi yarım kalır. Yazışma silinmez.', empty: 'Tepsi boş', emptyHow: 'Claude Code’da bir sohbet aç, çayı gelir.', more: (n) => `ve ${n} sohbet daha`, fold: 'Tek bardağa küçült', soon: 'birazdan soğuyacak', failed: 'Dökülemedi' },
-  en: { asks: 'Waiting for you', works: 'Working', cools: (m) => `Goes cold in ${m} min`, cold: 'Gone cold', fresh: 'Fresh', helpers: (n) => `${n} helper${n > 1 ? 's' : ''}`, again: (t) => `Continuing re-reads ${t} tokens`, room: (p) => `${p}% room left`, k: 'K', m: 'M', open: 'Open', pour: 'Pour out', keep: 'Keep', sure: 'Stops the session. The conversation is kept, you can resume it later.', busy: 'Still working, its task will be cut short. The conversation is kept.', empty: 'The tray is empty', emptyHow: 'Start a Claude Code session and its tea arrives.', more: (n) => `and ${n} more`, fold: 'Fold to one glass', soon: 'is about to go cold', failed: 'Could not pour it out' },
+  tr: { lang: 'tr', asks: 'Seni bekliyor', works: 'Çalışıyor', cools: (m) => `${m} dk sonra soğur`, cold: 'Soğudu', fresh: 'Taze', helpers: (n) => `${n} yardımcı`, again: (t) => `Devam edersen ${t} jeton baştan okunur`, room: (p) => `%${p} yer kaldı`, k: ' bin', m: ' milyon', open: 'Aç', pour: 'Dök', keep: 'Vazgeç', sure: 'Sohbet durur. Yazışma silinmez, sonra kaldığın yerden açarsın.', busy: 'Hâlâ çalışıyor, işi yarım kalır. Yazışma silinmez.', empty: 'Tepsi boş', emptyHow: 'Claude Code’da bir sohbet aç, çayı gelir.', more: (n) => `ve ${n} sohbet daha`, fold: 'Tek bardağa küçült', soon: 'birazdan soğuyacak', failed: 'Dökülemedi', tools: { run: 'komut', read: 'okuma', write: 'yazma', find: 'arama', web: 'web', help: 'yardımcı', other: 'araç' }, mins: (m) => `${m} dk`, hours: (h) => `${h} sa` },
+  en: { lang: 'en', asks: 'Waiting for you', works: 'Working', cools: (m) => `Goes cold in ${m} min`, cold: 'Gone cold', fresh: 'Fresh', helpers: (n) => `${n} helper${n > 1 ? 's' : ''}`, again: (t) => `Continuing re-reads ${t} tokens`, room: (p) => `${p}% room left`, k: 'K', m: 'M', open: 'Open', pour: 'Pour out', keep: 'Keep', sure: 'Stops the session. The conversation is kept, you can resume it later.', busy: 'Still working, its task will be cut short. The conversation is kept.', empty: 'The tray is empty', emptyHow: 'Start a Claude Code session and its tea arrives.', more: (n) => `and ${n} more`, fold: 'Fold to one glass', soon: 'is about to go cold', failed: 'Could not pour it out', tools: { run: 'command', read: 'reading', write: 'writing', find: 'search', web: 'web', help: 'helper', other: 'tool' }, mins: (m) => `${m} min`, hours: (h) => `${h} h` },
 };
 export const words = (lang) => TEXT[lang] ?? TEXT.en;
 export const short = (n, w) => (n >= 1e6 ? (n / 1e6).toFixed(1).replace('.', w.m === 'M' ? '.' : ',') + w.m : n >= 1e3 ? Math.round(n / 1e3) + w.k : String(n));
@@ -66,8 +79,13 @@ export const short = (n, w) => (n >= 1e6 ? (n / 1e6).toFixed(1).replace('.', w.m
 /** The two lines a person reads: what it is doing, and what that costs. */
 export function say(g, w, now) {
   const minutes = Math.max(1, Math.round((g.coldAt - now) / 60e3)), cold = g.coldAt > 0 && g.heat <= 0;
-  const line = g.state === 'asking' ? w.asks : g.state === 'working' ? w.works + (g.agents ? ` · ${w.helpers(g.agents)}` : '') : cold ? w.cold : g.coldAt ? w.cools(minutes) : w.fresh;
-  const more = [g.state === 'asking' && g.why, g.state !== 'done' && g.coldAt && !cold && g.state !== 'working' && w.cools(minutes), cold ? w.again(short(g.tokens, w)) : w.room(Math.round(g.room * 100))].filter(Boolean);
+  // Whole minutes, and none for the first half minute: most calls end in seconds, and words that change every second redraw the tray every second.
+  const tool = g.state === 'working' && g.tool ? w.tools[g.tool] ?? w.tools.other : '', ran = tool ? Math.round((now - g.toolAt) / 60e3) : 0, time = ran < 1 ? '' : ran < 60 ? w.mins(ran) : w.hours(Math.floor(ran / 60));
+  // The label is one short line that gets cut, so it holds two things at most: once there is a clock, the tool's word stands for "working". Helpers are counted before a tool is named, and their clock is shown only when the call running is the one that sent them.
+  const named = [tool, time].filter(Boolean).join(' · ').replace(/^./, (c) => c.toLocaleUpperCase(w.lang)), rest = g.agents && g.tool !== 'help' ? named : '';
+  const doing = g.agents ? (g.tool === 'help' && time ? `${w.helpers(g.agents)} · ${time}` : `${w.works} · ${w.helpers(g.agents)}`) : time ? named : [w.works, tool].filter(Boolean).join(' · ');
+  const line = g.state === 'asking' ? w.asks : g.state === 'working' ? doing : cold ? w.cold : g.coldAt ? w.cools(minutes) : w.fresh;
+  const more = [rest, g.state === 'asking' && g.why, g.state !== 'done' && g.coldAt && !cold && g.state !== 'working' && w.cools(minutes), cold ? w.again(short(g.tokens, w)) : w.room(Math.round(g.room * 100))].filter(Boolean);
   return { line, more };
 }
 

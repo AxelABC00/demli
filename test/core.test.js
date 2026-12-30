@@ -83,3 +83,19 @@ test('a session that has waited over a minute is told once per wait', () => {
   assert.equal(ids([g('a', 'done', NOW + 90e3)], NOW + 5 * MIN), ''); assert.equal(ids([], NOW + 6 * MIN), ''); assert.equal(told.size, 0);
   assert.equal(waited([g('a', 'asking', NOW)], new Map(), NOW + 5 * MIN, 10 * MIN).length, 0);
 });
+test('a working session says which kind of tool is running and for how long, and the words change at most once a minute', () => {
+  const started = (sec, name = 'Bash') => JSON.stringify({ type: 'call-started', name, timestamp: new Date(NOW - sec * 1000).toISOString() });
+  const line = (tail, o = {}, lang = 'en', now = NOW) => say(glass({ session: session({ status: 'busy' }), tail, now, ...o }), words(lang), now).line;
+  assert.equal(line([call(5), started(180)].join('\n')), 'Command · 3 min'); assert.equal(line(started(180), {}, 'tr'), 'Komut · 3 dk');
+  // Most calls end within seconds: a clock on those would only flicker. The label is cut at 136 to 168 px, so the clock takes the place of 'Working'.
+  assert.equal(line(started(29)), 'Working · command'); assert.equal(line(started(30)), 'Command · 1 min');
+  const seen = new Set(); for (let s = 30; s < 150; s++) seen.add(line(started(0), {}, 'en', NOW + s * 1000)); assert.deepEqual([...seen], ['Command · 1 min', 'Command · 2 min']);
+  assert.equal(line(started(200 * 60, 'Read')), 'Reading · 3 h');
+  for (const [name, word] of [['Read', 'okuma'], ['Edit', 'yazma'], ['Write', 'yazma'], ['NotebookEdit', 'yazma'], ['Grep', 'arama'], ['Glob', 'arama'], ['WebFetch', 'web'], ['WebSearch', 'web'], ['Agent', 'yardımcı'], ['Task', 'yardımcı'], ['mcp__mail__send', 'araç'], ['TaskCreate', 'araç'], ['', 'araç']]) assert.equal(line(started(5, name), {}, 'tr'), `Çalışıyor · ${word}`, name);
+  // Helpers and a clock do not both fit on the label: the count wins, and the clock joins it only when it is the helpers' own.
+  assert.equal(line(started(240, 'Agent'), { agents: 3 }), '3 helpers · 4 min'); assert.equal(line(started(240, 'Agent'), { agents: 3 }, 'tr'), '3 yardımcı · 4 dk'); assert.equal(line(started(10, 'Agent'), { agents: 1 }), 'Working · 1 helper');
+  const both = say(glass({ session: session({ status: 'busy' }), tail: started(120), agents: 2, now: NOW }), words('tr'), NOW); assert.equal(both.line, 'Çalışıyor · 2 yardımcı'); assert.equal(both.more[0], 'Komut · 2 dk');
+  // A call left open by a session that is no longer busy is not running, and a line that is not a call names no tool.
+  const idle = glass({ session: session(), tail: started(180), agents: 1, now: NOW }); assert.equal(idle.tool, ''); assert.equal(say(idle, words('en'), NOW).line, 'Working · 1 helper');
+  assert.equal(line('{"type":"call-started"'), 'Working'); assert.equal(line(started(-600)), 'Working · command');
+});

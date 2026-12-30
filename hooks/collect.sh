@@ -1,5 +1,5 @@
 #!/bin/sh
-# Prints the person's language, then every live Claude Code session: its registry file, running helpers, and the last model calls of its transcript with the time each was asked for.
+# Prints the person's language, then every live Claude Code session: its registry file, running helpers, the last model calls of its transcript with the time each was asked for, and the name and start of the tool call still running.
 # Reads only. Nothing leaves this machine.
 base="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 printf '%s' "$( (defaults read io.github.axelabc00.demli lang 2>/dev/null | sed 's/.*/"&"/'; defaults read -g AppleLanguages 2>/dev/null; echo "\"${LC_ALL:-$LANG}\"") | sed -n 's/.*"\([A-Za-z]*\).*".*/\1/p' | head -n 1)"
@@ -14,5 +14,15 @@ for f in "$base"/sessions/*.json; do
   printf '%s\037' "$n"
   # Of a line the model answered only its time is kept: the cache's life runs from the request, not from the reply.
   [ -n "$t" ] && tail -c 600000 "$t" | grep -e '"type":"user"' -e '"type":"assistant".*"usage"' -e '"usage".*"type":"assistant"' | sed '/"type":"assistant"/!s/.*"timestamp":"\([0-9TZ:.+-]*\)".*/{"type":"user","timestamp":"\1"}/' | tail -n 8
+  # A call is running once it started (or, in transcripts without start lines, once the reply asked for it) and no result names it yet; a line of the person's own closes whatever an interrupted turn left open. Nothing of what a tool was given is printed.
+  [ -n "$t" ] && tail -c 600000 "$t" | LC_ALL=C grep -e '"type":"call-started"' -e '"type":"user"' -e '"type":"tool_use"' | LC_ALL=C awk '
+    function val(s, k,   i) { i = index(s, "\"" k "\":\""); if (!i) return ""; s = substr(s, i + length(k) + 4, 200); return substr(s, 1, index(s, "\"") - 1) }
+    function open(id, n, t) { if (id != "" && !(id in closed)) { name[id] = n; at[id] = t } }
+    index($0, "\"type\":\"user\"") { s = $0; any = 0; while (i = index(s, "\"tool_use_id\":\"")) { s = substr(s, i + 15); id = substr(s, 1, index(s, "\"") - 1); delete name[id]; delete at[id]; closed[id] = 1; any = 1 }; if (!any) { split("", name); split("", at) }; next }
+    index($0, "\"type\":\"call-started\"") { open(val($0, "toolUseId"), val($0, "name"), val($0, "timestamp")); next }
+    index($0, "\"type\":\"assistant\"") && !index($0, "\"isSidechain\":true") { s = $0; t = ""; while (i = index(s, "\"timestamp\":\"")) { s = substr(s, i + 13); t = substr(s, 1, index(s, "\"") - 1) }
+      s = $0; while (i = index(s, "\"type\":\"tool_use\"")) { s = substr(s, i + 17); id = val(substr(s, 1, 400), "id"); if (!(id in at)) open(id, val(substr(s, 1, 400), "name"), t) } }
+    END { t = ""; for (id in at) if (at[id] != "" && (t == "" || at[id] < t || (at[id] == t && name[id] < n))) { t = at[id]; n = name[id] }
+      if (t != "") { gsub(/[^A-Za-z0-9_-]/, "", n); gsub(/[^0-9TZ:.+-]/, "", t); printf "{\"type\":\"call-started\",\"name\":\"%s\",\"timestamp\":\"%s\"}\n", substr(n, 1, 80), t } }'
 done
 exit 0
