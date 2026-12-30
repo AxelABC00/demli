@@ -6,7 +6,7 @@ Your Claude Code sessions, as glasses of tea on a tray.
 
 ![A copper tray with four glasses of Turkish tea, each labelled with a Claude Code session](docs/tray.jpg)
 
-You leave a session to get on with its work and forget about it. It finishes, or it stops to ask you something, and nobody notices. Come back an hour later and the prompt cache is gone too, so the first message re-reads the whole conversation at full price.
+You leave a session to get on with its work and forget about it. It finishes, or it stops to ask you something, and nobody notices. Come back an hour later and the prompt cache is gone too, so the first message writes the whole conversation into the cache again, at up to twice the normal input price (2× for a one-hour cache, 1.25× for a five-minute one) instead of the fraction a warm read costs.
 
 Demli puts every open session on a tray at the edge of your screen, so you can see all that without switching to it.
 

@@ -6,7 +6,7 @@ Açık Claude Code sohbetlerin, tepside birer bardak çay.
 
 ![Bakır tepside dört bardak çay, her biri bir Claude Code sohbetinin adını taşıyor](docs/tepsi.jpg)
 
-Bir sohbeti işine bırakıp unutuyorsun. İşi bitiyor ya da sana bir şey sormak için duruyor, kimse fark etmiyor. Bir saat sonra döndüğünde sohbetin önbelleği de silinmiş oluyor, ilk mesajın bütün yazışmayı tam ücretle baştan okutuyor.
+Bir sohbeti işine bırakıp unutuyorsun. İşi bitiyor ya da sana bir şey sormak için duruyor, kimse fark etmiyor. Bir saat sonra döndüğünde sohbetin önbelleği de silinmiş oluyor, ilk mesajın bütün yazışmayı önbelleğe baştan yazdırıyor: sıcakken okumanın küçük ücreti yerine normal girdi fiyatının 2 katına kadar (1 saatlik önbellekte 2, 5 dakikalıkta 1,25 katı).
 
 Demli açık olan her sohbeti ekranın kenarındaki bir tepsiye koyar. Sohbete geçmeden hepsinin durumunu görürsün.
 
