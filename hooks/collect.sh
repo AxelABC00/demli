@@ -3,6 +3,8 @@
 # Reads only. Nothing leaves this machine.
 base="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 printf '%s' "$( (defaults read io.github.axelabc00.demli lang 2>/dev/null | sed 's/.*/"&"/'; defaults read -g AppleLanguages 2>/dev/null; echo "\"${LC_ALL:-$LANG}\"") | sed -n 's/.*"\([A-Za-z]*\).*".*/\1/p' | head -n 1)"
+# "Less than n minutes" is rounded up to whole minutes by BSD find and not by GNU find: these mean two minutes and half an hour on both.
+if find --version >/dev/null 2>&1; then two=2 half=30; else two=3 half=31; fi
 for f in "$base"/sessions/*.json; do
   [ -f "$f" ] || continue
   pid=$(basename "$f" .json); case "$pid" in *[!0-9]*) continue;; esac
@@ -10,7 +12,10 @@ for f in "$base"/sessions/*.json; do
   id=$(sed -n 's/.*"sessionId" *: *"\([0-9a-f-]*\)".*/\1/p' "$f" | head -n 1); [ -n "$id" ] || continue
   printf '\036'; tr '\n' ' ' < "$f"; printf '\037'
   t=$(ls -t "$base"/projects/*/"$id".jsonl 2>/dev/null | head -n 1)
-  n=0; [ -n "$t" ] && [ -d "${t%.jsonl}/subagents" ] && n=$(find "${t%.jsonl}/subagents" -name 'agent-*.jsonl' -mmin -2 | wc -l | tr -d ' ')
+  # A helper whose note says it finished is done. One with a note that does not say so counts while its file moved in the last half hour; one without a note, for two minutes. Only helpers that moved lately have their note opened.
+  n=0; [ -n "$t" ] && [ -d "${t%.jsonl}/subagents" ] && n=$(find "${t%.jsonl}/subagents" -name 'agent-*.jsonl' -mmin -$half | while IFS= read -r a; do
+    if [ -f "${a%.jsonl}.meta.json" ]; then grep -q '"finished" *: *true' "${a%.jsonl}.meta.json" || echo 1; else find "$a" -mmin -$two; fi
+  done | wc -l | tr -d ' ')
   printf '%s\037' "$n"
   # Of a line the model answered only its time is kept: the cache's life runs from the request, not from the reply.
   [ -n "$t" ] && tail -c 600000 "$t" | grep -e '"type":"user"' -e '"type":"assistant".*"usage"' -e '"usage".*"type":"assistant"' | sed '/"type":"assistant"/!s/.*"timestamp":"\([0-9TZ:.+-]*\)".*/{"type":"user","timestamp":"\1"}/' | tail -n 8

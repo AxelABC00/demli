@@ -5,7 +5,7 @@ import Foundation
 final class Sessions {
     struct Found { let id: String, name: String, pid: Int32, procStart: String, host: String, cwd: String, status: String, idleSince: Double }
     let base: URL
-    private var paths: [String: URL] = [:], tails: [String: (size: UInt64, date: Date, text: String)] = [:]
+    private var paths: [String: URL] = [:], tails: [String: (size: UInt64, date: Date, text: String)] = [:], notes: [String: (date: Date, done: Bool)] = [:]
     private(set) var found: [String: Found] = [:]
 
     init(base: URL) { self.base = base }
@@ -45,10 +45,24 @@ final class Sessions {
         return nil
     }
 
+    /// Helpers still at work. One whose note says it finished is done, however fresh its file. One with a note that does not say so counts while its file moved in the last half hour (a helper can sit in one long call); one without a note, for two minutes.
     private func helpers(_ t: URL) -> Int {
         let dir = t.deletingPathExtension().appendingPathComponent("subagents")
         let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
-        return files.filter { $0.pathExtension == "jsonl" && ((try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast).timeIntervalSinceNow > -120 }.count
+        let when = { (u: URL) in (try? u.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast }
+        var note: [String: URL] = [:]
+        for f in files where f.lastPathComponent.hasSuffix(".meta.json") { note[String(f.lastPathComponent.dropLast(10))] = f }
+        return files.filter { f in
+            guard f.pathExtension == "jsonl" else { return false }
+            // A session can hold hundreds of helpers: only the few that moved lately have their note opened, and a note is read again only when it changed.
+            let age = -when(f).timeIntervalSinceNow
+            guard age < 1800, let n = note[f.deletingPathExtension().lastPathComponent] else { return age < 120 }
+            let at = when(n)
+            if let c = notes[n.path], c.date == at { return !c.done }
+            let done = ((try? Data(contentsOf: n)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] })?["finished"] as? Bool == true
+            notes[n.path] = (at, done)
+            return !done
+        }.count
     }
 
     /// The last few model calls of a transcript, read again only when the file has grown.
